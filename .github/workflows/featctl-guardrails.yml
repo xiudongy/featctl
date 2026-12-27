@@ -1,0 +1,21 @@
+name: featctl L4 Guardrails
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  l4-tamper-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check protected invariant paths
+        run: |
+          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+          echo "Changed files:"
+          echo "$CHANGED"
+          if echo "$CHANGED" | grep -Eq '^(tests/invariants/|ontology/)'; then
+            echo "::notice::Protected invariant or ontology files were modified; independent Product Checker review is required before merge."
+          fi

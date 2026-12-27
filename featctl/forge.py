@@ -1,0 +1,189 @@
+"""Git helpers and pluggable ForgeAdapter Protocol (GitHub, GitLab, Local)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any, Protocol
+
+from featctl import FeatctlError
+from featctl.bundle import atomic_write_json, utc_now_iso
+
+
+def run_git(root: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise FeatctlError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+def git_root(cwd: Path) -> Path:
+    return Path(run_git(cwd, "rev-parse", "--show-toplevel")).resolve()
+
+
+def git_head_sha(root: Path) -> str:
+    return run_git(root, "rev-parse", "HEAD")
+
+
+def git_current_branch(root: Path) -> str:
+    return run_git(root, "rev-parse", "--abbrev-ref", "HEAD")
+
+
+def git_changed_files(root: Path, base_ref: str) -> list[str]:
+    """Return sorted relative POSIX paths changed between base_ref and HEAD."""
+    try:
+        out = run_git(root, "diff", "--name-only", f"{base_ref}...HEAD")
+    except FeatctlError:
+        out = run_git(root, "diff", "--name-only", base_ref, "HEAD")
+    return sorted({line.strip() for line in out.splitlines() if line.strip()})
+
+
+def git_actor(root: Path) -> str:
+    try:
+        name = run_git(root, "config", "user.name")
+    except FeatctlError:
+        name = "unknown"
+    return f"builder:{name or 'unknown'}"
+
+
+class ForgeAdapter(Protocol):
+    """Minimal four-method interface decoupling featctl from any specific Git forge."""
+
+    def fetch_ticket(self, ticket_id: str) -> dict[str, Any]: ...
+    def current_user(self) -> str: ...
+    def remote_base_sha(self, branch: str) -> str: ...
+    def upsert_draft_pull_request(
+        self, *, branch: str, base: str, title: str, body: str
+    ) -> dict[str, Any]: ...
+
+
+class GitHubAdapter:
+    """ForgeAdapter backed by the official GitHub CLI (`gh`), strictly draft-only."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def _gh(self, *args: str) -> str:
+        proc = subprocess.run(
+            ["gh", *args],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise FeatctlError(f"gh {' '.join(args)} failed: {proc.stderr.strip()}")
+        return proc.stdout.strip()
+
+    def fetch_ticket(self, ticket_id: str) -> dict[str, Any]:
+        raw = self._gh("issue", "view", ticket_id, "--json", "number,title,url")
+        return json.loads(raw)
+
+    def current_user(self) -> str:
+        return self._gh("api", "user", "--jq", ".login")
+
+    def remote_base_sha(self, branch: str) -> str:
+        return run_git(self.root, "rev-parse", f"origin/{branch}")
+
+    def upsert_draft_pull_request(
+        self, *, branch: str, base: str, title: str, body: str
+    ) -> dict[str, Any]:
+        existing = self._gh(
+            "pr", "list", "--head", branch, "--base", base, "--json", "number,url", "--limit", "1"
+        )
+        items = json.loads(existing) if existing else []
+        if items:
+            pr_num = str(items[0]["number"])
+            self._gh("pr", "edit", pr_num, "--title", title, "--body", body)
+            return {"action": "updated", "number": items[0]["number"], "url": items[0]["url"]}
+
+        url = self._gh("pr", "create", "--draft", "--base", base, "--head", branch, "--title", title, "--body", body)
+        return {"action": "created", "url": url}
+
+
+class GitLabAdapter:
+    """ForgeAdapter backed by GitLab CLI (`glab`), strictly draft-only."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def _glab(self, *args: str) -> str:
+        proc = subprocess.run(
+            ["glab", *args],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise FeatctlError(f"glab {' '.join(args)} failed: {proc.stderr.strip()}")
+        return proc.stdout.strip()
+
+    def fetch_ticket(self, ticket_id: str) -> dict[str, Any]:
+        return {"id": ticket_id, "raw": self._glab("issue", "view", ticket_id)}
+
+    def current_user(self) -> str:
+        return self._glab("api", "user")
+
+    def remote_base_sha(self, branch: str) -> str:
+        return run_git(self.root, "rev-parse", f"origin/{branch}")
+
+    def upsert_draft_pull_request(
+        self, *, branch: str, base: str, title: str, body: str
+    ) -> dict[str, Any]:
+        out = self._glab(
+            "mr", "create", "--draft", "--source-branch", branch, "--target-branch", base,
+            "--title", title, "--description", body,
+        )
+        return {"action": "created", "url": out}
+
+
+class LocalOfflineAdapter:
+    """Offline ForgeAdapter for local development, air-gapped teams, and automated tests."""
+
+    def __init__(self, root: Path, feature_dir: Path) -> None:
+        self.root = root
+        self.feature_dir = feature_dir
+
+    def fetch_ticket(self, ticket_id: str) -> dict[str, Any]:
+        return {"id": ticket_id, "title": f"Offline ticket {ticket_id}"}
+
+    def current_user(self) -> str:
+        return "local-user"
+
+    def remote_base_sha(self, branch: str) -> str:
+        return run_git(self.root, "rev-parse", branch)
+
+    def upsert_draft_pull_request(
+        self, *, branch: str, base: str, title: str, body: str
+    ) -> dict[str, Any]:
+        receipt = {
+            "provider": "local",
+            "action": "created",
+            "draft": True,
+            "branch": branch,
+            "base": base,
+            "title": title,
+            "body": body,
+            "shipped_at": utc_now_iso(),
+        }
+        receipt_path = self.feature_dir / "ship-receipt.json"
+        atomic_write_json(receipt_path, receipt)
+        return {"action": "created", "url": f"local://{receipt_path.name}", "receipt": str(receipt_path)}
+
+
+def get_forge(provider: str, root: Path, feature_dir: Path) -> ForgeAdapter:
+    if provider == "github":
+        return GitHubAdapter(root)
+    if provider == "gitlab":
+        return GitLabAdapter(root)
+    if provider == "local":
+        return LocalOfflineAdapter(root, feature_dir)
+    raise FeatctlError(f"Unsupported forge provider: {provider}")
