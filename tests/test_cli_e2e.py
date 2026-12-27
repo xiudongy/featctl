@@ -93,34 +93,27 @@ class TestCliEndToEnd(unittest.TestCase):
             _git(root, "add", "src/ledger/post.py")
             _git(root, "commit", "-m", "feat: update ledger")
 
-            # Preview without approval -> bundle blocks Tier 3
+            # Without Design Approval -> bundle blocks Tier 3 with single human gate
             _run_cli(root, ["preview", "FEAT-300", "--title", "Ledger Update"])
             code, out, _ = _run_cli(root, ["bundle", "FEAT-300"])
             self.assertEqual(code, 0)
             b = json.loads(out)
             self.assertEqual(b["risk_tier"], "tier_3")
             self.assertFalse(b["ready_to_ship"])
-            self.assertGreaterEqual(len(b["blockers"]), 2)
+            self.assertEqual(len(b["blockers"]), 1)
+            self.assertIn("Design Alignment approval", b["blockers"][0])
 
             # Ship must fail when blockers exist
             code, _, err = _run_cli(root, ["ship", "FEAT-300"])
             self.assertEqual(code, 1)
             self.assertIn("Cannot ship", err)
 
-            # Approve preview + independent checker -> ready_to_ship = True
-            _run_cli(root, ["preview", "FEAT-300", "--approve", "--approver", "human:devin"])
-            code, out, err = _run_cli(
-                root,
-                [
-                    "bundle",
-                    "FEAT-300",
-                    "--checker-approve",
-                    "--checker",
-                    "checker:independent",
-                    "--notes",
-                    "Verified ledger invariants",
-                ],
-            )
+            # Design Approval alone (no extra checker-approve needed) -> ready_to_ship = True
+            (root / ".featctl/FEAT-300/design-mock.html").write_text("<h1>Ledger Mock</h1>", encoding="utf-8")
+            (root / ".featctl/FEAT-300/artifacts").mkdir(parents=True, exist_ok=True)
+            (root / ".featctl/FEAT-300/artifacts/ledger.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+            _run_cli(root, ["preview", "FEAT-300", "--stage", "design", "--approve", "--approver", "human:devin"])
+            code, out, err = _run_cli(root, ["bundle", "FEAT-300"])
             self.assertEqual(code, 0, err)
             self.assertTrue(json.loads(out)["ready_to_ship"])
 

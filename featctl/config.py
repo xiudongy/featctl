@@ -13,6 +13,7 @@ from featctl import FeatctlError
 RiskTier = Literal["tier_1", "tier_2", "tier_3"]
 TIER_ORDER: dict[RiskTier, int] = {"tier_1": 1, "tier_2": 2, "tier_3": 3}
 VALID_FORGES = {"github", "gitlab", "local"}
+VALID_VISUAL_MODES = {"auto", "always", "off"}
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,16 @@ class VerificationConfig:
     scoped_test_map: tuple[tuple[str, str], ...] = ()
     mutation_min_kill_rate: float = 0.80
     protected_invariant_paths: tuple[str, ...] = ("tests/invariants/**", "ontology/**")
+    ui_paths: tuple[str, ...] = (
+        "**/*.html",
+        "**/*.css",
+        "**/*.scss",
+        "**/*.jsx",
+        "**/*.tsx",
+        "**/*.vue",
+        "**/*.svelte",
+    )
+    require_visual_evidence: str = "auto"
     lockfiles: tuple[str, ...] = (
         "uv.lock",
         "package-lock.json",
@@ -89,6 +100,8 @@ l2_requires_env = []
 l3_requires_env = []
 mutation_min_kill_rate = 0.80
 protected_invariant_paths = ["tests/invariants/**", "ontology/**"]
+ui_paths = ["**/*.html", "**/*.css", "**/*.scss", "**/*.jsx", "**/*.tsx", "**/*.vue", "**/*.svelte"]
+require_visual_evidence = "auto"   # "auto" | "always" | "off"
 lockfiles = ["uv.lock", "package-lock.json", "pnpm-lock.yaml", "poetry.lock", "Cargo.lock"]
 
 [verification.scoped_test_map]
@@ -125,8 +138,8 @@ def load_settings(root: Path) -> Settings:
         raise FeatctlError(f"Invalid .featctl.toml: {exc}") from exc
 
     version = raw.get("version", 2)
-    if version not in (2, 3):
-        raise FeatctlError(f"Unsupported .featctl.toml version: {version} (expected 2 or 3).")
+    if version not in (2, 3, 4):
+        raise FeatctlError(f"Unsupported .featctl.toml version: {version} (expected 2, 3, or 4).")
 
     f_raw = raw.get("forge", {})
     provider = str(f_raw.get("provider", "github"))
@@ -144,6 +157,12 @@ def load_settings(root: Path) -> Settings:
     min_kill = float(v_raw.get("mutation_min_kill_rate", 0.80))
     if not (0.0 <= min_kill <= 1.0):
         raise FeatctlError("verification.mutation_min_kill_rate must be between 0.0 and 1.0.")
+    visual_mode = str(v_raw.get("require_visual_evidence", "auto")).strip().lower()
+    if visual_mode not in VALID_VISUAL_MODES:
+        raise FeatctlError(
+            f"Unsupported verification.require_visual_evidence '{visual_mode}'; "
+            f"expected one of {sorted(VALID_VISUAL_MODES)}."
+        )
 
     defaults_v = VerificationConfig()
     defaults_r = RiskRulesConfig()
@@ -174,6 +193,11 @@ def load_settings(root: Path) -> Settings:
                 v_raw.get("protected_invariant_paths", list(defaults_v.protected_invariant_paths)),
                 "verification.protected_invariant_paths",
             ),
+            ui_paths=_as_str_tuple(
+                v_raw.get("ui_paths", list(defaults_v.ui_paths)),
+                "verification.ui_paths",
+            ),
+            require_visual_evidence=visual_mode,
             lockfiles=_as_str_tuple(
                 v_raw.get("lockfiles", list(defaults_v.lockfiles)),
                 "verification.lockfiles",

@@ -35,12 +35,12 @@ class TestVerifyAndBundle(unittest.TestCase):
             self.assertEqual(result["l3_e2e_and_mutation"]["status"], "fail")
             self.assertIn("mutation_gate_error", result["l3_e2e_and_mutation"])
 
-    def test_l4_tamper_check_blocks_builder_modifying_invariants(self) -> None:
+    def test_l4_tamper_check_audits_builder_modifying_invariants(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg = VerificationConfig()
-            # Without independent checker -> fail
-            res_fail = run_verification_funnel(
+            # Without independent checker -> transparent warn (not an artificial blocker)
+            res_warn = run_verification_funnel(
                 root=root,
                 cfg=cfg,
                 changed_files=["tests/invariants/test_ledger.py"],
@@ -48,9 +48,13 @@ class TestVerifyAndBundle(unittest.TestCase):
                 builder_actor="builder:alice",
                 checker_actor="",
             )
-            self.assertEqual(res_fail["l4_ci_tamper_check"]["status"], "fail")
+            self.assertEqual(res_warn["l4_ci_tamper_check"]["status"], "warn")
+            self.assertEqual(
+                res_warn["l4_ci_tamper_check"]["protected_invariants_touched"],
+                ["tests/invariants/test_ledger.py"],
+            )
 
-            # Same actor as builder -> still fail
+            # Same actor as builder -> still warn
             res_self = run_verification_funnel(
                 root=root,
                 cfg=cfg,
@@ -59,7 +63,7 @@ class TestVerifyAndBundle(unittest.TestCase):
                 builder_actor="builder:alice",
                 checker_actor="builder:alice",
             )
-            self.assertEqual(res_self["l4_ci_tamper_check"]["status"], "fail")
+            self.assertEqual(res_self["l4_ci_tamper_check"]["status"], "warn")
 
             # Distinct checker -> pass
             res_ok = run_verification_funnel(

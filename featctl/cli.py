@@ -1,4 +1,4 @@
-"""featctl v0.3.0 CLI: init, new, preview, bundle, ship, learn."""
+"""featctl v0.4.0 CLI: init, new, preview, bundle, ship, learn."""
 
 from __future__ import annotations
 
@@ -72,7 +72,12 @@ def _install_skill(root: Path, runtime: str) -> str:
     target = root / RUNTIME_SKILL_DIRS[runtime]
     source = Path(__file__).resolve().parent / "skill"
     target.mkdir(parents=True, exist_ok=True)
-    for rel in (Path("SKILL.md"), Path("roles/builder.md"), Path("roles/checker.md")):
+    for rel in (
+        Path("SKILL.md"),
+        Path("roles/designer.md"),
+        Path("roles/builder.md"),
+        Path("roles/checker.md"),
+    ):
         src_file = source / rel
         if src_file.exists():
             dst_file = target / rel
@@ -92,6 +97,64 @@ def _parse_env_pairs(pairs: list[str]) -> dict[str, str]:
             raise FeatctlError(f"Invalid --env value '{item}'; key must not be empty.")
         parsed[key] = v
     return parsed
+
+
+def _file_sha256(path: Path) -> str:
+    if path.is_symlink():
+        raise FeatctlError(f"Refusing to read symlinked file: {path}")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _resolve_mock_path(root: Path, fdir: Path, mock_arg: str) -> Path:
+    if mock_arg:
+        candidate = Path(mock_arg)
+        return candidate if candidate.is_absolute() else (root / candidate)
+    return fdir / "design-mock.html"
+
+
+def _update_design_stage(
+    root: Path,
+    fdir: Path,
+    state: dict[str, Any],
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    design = dict(state.get("design")) if isinstance(state.get("design"), dict) else {}
+    mock_file = _resolve_mock_path(root, fdir, args.mock)
+    if not mock_file.exists() or not mock_file.is_file():
+        raise FeatctlError(
+            f"Design mock HTML not found at '{mock_file}'. Create it first or pass --mock <path>."
+        )
+    mock_sha = _file_sha256(mock_file)
+    try:
+        mock_rel = mock_file.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        mock_rel = str(mock_file)
+
+    prev_sha = design.get("mock_sha256", "")
+    revision = int(design.get("revision", 0))
+    if revision == 0 or prev_sha != mock_sha:
+        revision += 1
+
+    now = utc_now_iso()
+    design["mock_path"] = mock_rel
+    design["mock_sha256"] = mock_sha
+    design["revision"] = revision
+    design["url"] = args.url or design.get("url") or mock_file.resolve().as_uri()
+    design["updated_at"] = now
+
+    if args.note.strip():
+        decisions = list(design.get("decisions", []))
+        decisions.append({"revision": revision, "note": args.note.strip(), "updated_at": now})
+        design["decisions"] = decisions
+
+    if args.approve:
+        design["approved_at"] = now
+        design["approved_by"] = args.approver or f"human:{git_actor(root).split(':', 1)[-1]}"
+        design["approved_revision"] = revision
+        design["approved_mock_sha256"] = mock_sha
+
+    state["design"] = design
+    return state
 
 
 def cmd_init(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -169,6 +232,23 @@ def cmd_preview(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     preview_file = fdir / "preview.json"
     state = safe_read_json(preview_file)
 
+    stage = args.stage or ("design" if (args.mock or args.note) else "live")
+    if stage == "design":
+        _update_design_stage(root, fdir, state, args)
+        state["commit_sha"] = git_head_sha(root)
+        state["updated_at"] = utc_now_iso()
+        if outcome.feature_flag:
+            state["feature_flag"] = outcome.feature_flag
+        atomic_write_json(preview_file, state)
+        return {
+            "command": "preview",
+            "stage": "design",
+            "feature_id": outcome.feature_id,
+            "outcome_path": str(outcome_path.relative_to(root)),
+            "declared_tier": outcome.declared_tier,
+            "preview": state,
+        }
+
     preview_env: dict[str, str] = dict(settings.preview.env)
     if outcome.feature_flag:
         preview_env[outcome.feature_flag] = "1"
@@ -224,6 +304,7 @@ def cmd_preview(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     atomic_write_json(preview_file, state)
     return {
         "command": "preview",
+        "stage": "live",
         "feature_id": outcome.feature_id,
         "outcome_path": str(outcome_path.relative_to(root)),
         "declared_tier": outcome.declared_tier,
@@ -263,8 +344,14 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         }
         atomic_write_json(review_path, checker_review)
     elif checker_review and checker_review.get("commit_sha") != head_sha:
-        # Any new commit automatically invalidates prior checker approval
         checker_review = {"verdict": "stale", "previous_commit_sha": checker_review.get("commit_sha", "")}
+
+    design_state = preview_state.get("design")
+    if isinstance(design_state, dict) and design_state.get("approved_mock_sha256") and design_state.get("mock_path"):
+        mock_candidate = Path(design_state["mock_path"])
+        mock_abs = mock_candidate if mock_candidate.is_absolute() else (root / mock_candidate)
+        if mock_abs.exists() and mock_abs.is_file() and not mock_abs.is_symlink():
+            design_state["design_drift"] = _file_sha256(mock_abs) != design_state["approved_mock_sha256"]
 
     checker_actor = str(checker_review.get("actor", "")) if checker_review.get("verdict") == "approve" else ""
     verification = run_verification_funnel(
@@ -276,6 +363,8 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         checker_actor=checker_actor,
         scoped=args.scoped,
         invariant_items=outcome.invariant_items,
+        fdir=fdir,
+        design_active=isinstance(design_state, dict) and bool(design_state),
     )
 
     bundle = build_evidence_bundle(
@@ -302,6 +391,7 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         "evidence_sha256": digest,
         "risk_tier": risk_tier,
         "invariant_coverage": verification.get("invariant_matrix", {}),
+        "visual_evidence": verification.get("visual_evidence", {}),
         "ready_to_ship": bundle["ready_to_ship"],
         "blockers": bundle["blockers"],
     }
@@ -407,7 +497,7 @@ def cmd_learn(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="featctl", description="Outcome & Preview-First Feature Delivery Harness")
+    parser = argparse.ArgumentParser(prog="featctl", description="Outcome & Design-First Feature Delivery Harness")
     parser.add_argument("--version", action="version", version=f"featctl {__version__}")
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
@@ -425,16 +515,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_new.add_argument("--base", default="")
     p_new.add_argument("--branch", default="")
 
-    p_prev = sub.add_parser("preview", help="Create/validate outcome.md and manage Ephemeral Live Preview")
+    p_prev = sub.add_parser("preview", help="Manage Design Alignment Mock HTML or Ephemeral Live Preview")
     p_prev.add_argument("feature_id")
+    p_prev.add_argument("--stage", choices=["design", "live"], default="", help="Preview stage (design or live)")
+    p_prev.add_argument("--mock", default="", help="Path to standalone design-mock.html (implies --stage design)")
+    p_prev.add_argument("--note", default="", help="Design iteration decision note (implies --stage design)")
     p_prev.add_argument("--title", default="")
     p_prev.add_argument("--url", default="")
     p_prev.add_argument("--env", action="append", default=[], help="Extra KEY=VALUE env vars for preview/smoke commands")
     p_prev.add_argument("--smoke-command", default="", help="Override preview.smoke_command healthcheck")
-    p_prev.add_argument("--approve", action="store_true", help="Record human Live Preview sign-off")
+    p_prev.add_argument("--approve", action="store_true", help="Lock approval after explicit human confirmation")
     p_prev.add_argument("--approver", default="")
 
-    p_bun = sub.add_parser("bundle", help="Run four-layer verification and emit evidence-bundle.json")
+    p_bun = sub.add_parser("bundle", help="Run verification layers, collect visual evidence, and emit evidence-bundle.json")
     p_bun.add_argument("feature_id")
     p_bun.add_argument("--base", default="")
     p_bun.add_argument("--scoped", action="store_true", help="Use verification.scoped_test_map for fast L2 inner loop")
@@ -444,7 +537,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bun.add_argument("--checker", default="")
     p_bun.add_argument("--notes", default="")
 
-    p_ship = sub.add_parser("ship", help="Publish Draft Pull Request after verifying all risk-tier gates")
+    p_ship = sub.add_parser("ship", help="Publish Draft Pull Request after verifying minimal ship gates")
     p_ship.add_argument("feature_id")
     p_ship.add_argument("--base", default="")
     p_ship.add_argument("--dry-run", action="store_true")

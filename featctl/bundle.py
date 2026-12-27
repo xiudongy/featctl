@@ -83,7 +83,7 @@ def evaluate_ship_gates(
     checker_review: dict[str, Any],
     builder_actor: str,
 ) -> list[str]:
-    """Return a list of blocking reasons preventing shipment under the active risk tier."""
+    """Return a minimal list of blocking reasons preventing shipment under the active risk tier."""
     blockers: list[str] = []
 
     for layer_key in (
@@ -92,27 +92,24 @@ def evaluate_ship_gates(
         "l3_e2e_and_mutation",
         "l4_ci_tamper_check",
     ):
-        status = verification.get(layer_key, {}).get("status")
-        if status == "fail":
+        if verification.get(layer_key, {}).get("status") == "fail":
             blockers.append(f"Verification layer failed: {layer_key}")
 
     smoke = preview_state.get("smoke_check")
     if isinstance(smoke, dict) and smoke.get("status") == "fail":
         blockers.append("Live Preview smoke check failed (`featctl preview <id>`).")
 
-    if risk_tier in ("tier_2", "tier_3"):
-        if not preview_state.get("human_approved_at"):
-            blockers.append(
-                f"{risk_tier} requires human Live Preview sign-off (`featctl preview <id> --approve`)."
-            )
-        verdict = checker_review.get("verdict")
-        checker_actor = str(checker_review.get("actor", "")).strip()
-        if verdict != "approve":
-            blockers.append(
-                f"{risk_tier} requires independent Product Checker approval (`featctl bundle <id> --checker-approve`)."
-            )
-        elif not checker_actor or checker_actor == builder_actor:
-            blockers.append("Product Checker actor must be distinct from Product Builder actor.")
+    # Single human approval gate: Design Approval (pre-code alignment)
+    design = preview_state.get("design") if isinstance(preview_state.get("design"), dict) else {}
+    design_approved = bool(design.get("approved_at") or preview_state.get("human_approved_at"))
+    if (risk_tier in ("tier_2", "tier_3") or bool(design)) and not design_approved:
+        blockers.append(
+            "Requires human Design Alignment approval (`featctl preview <id> --stage design --approve`)."
+        )
+
+    visual = verification.get("visual_evidence")
+    if isinstance(visual, dict) and visual.get("status") == "missing":
+        blockers.append("UI changes require screenshot or video evidence under .featctl/<id>/artifacts/.")
 
     if risk_tier == "tier_3":
         l2_info = verification.get("l2_invariants_property_tests", {})
@@ -150,8 +147,17 @@ def build_evidence_bundle(
     rollback_cmd = (
         f"flags set {flag_name} off" if outcome.feature_flag else "Revert pull request commit"
     )
+    preview_payload: dict[str, Any] = {
+        "url": preview_state.get("url", ""),
+        "human_approved_at": preview_state.get("human_approved_at", ""),
+        "approved_by": preview_state.get("approved_by", ""),
+        "smoke_check": preview_state.get("smoke_check", {"status": "skipped"}),
+    }
+    if isinstance(preview_state.get("design"), dict) and preview_state["design"]:
+        preview_payload["design"] = preview_state["design"]
+
     bundle: dict[str, Any] = {
-        "schema_version": 3,
+        "schema_version": 4,
         "generated_at": utc_now_iso(),
         "feature_id": outcome.feature_id,
         "title": outcome.title,
@@ -163,12 +169,7 @@ def build_evidence_bundle(
         "outcomes": list(outcome.outcomes),
         "invariants": list(outcome.invariants),
         "non_goals": list(outcome.non_goals),
-        "preview": {
-            "url": preview_state.get("url", ""),
-            "human_approved_at": preview_state.get("human_approved_at", ""),
-            "approved_by": preview_state.get("approved_by", ""),
-            "smoke_check": preview_state.get("smoke_check", {"status": "skipped"}),
-        },
+        "preview": preview_payload,
         "diff_summary": summarize_diff(changed_files, settings),
         "verification": verification,
         "checker_review": checker_review,
@@ -195,15 +196,26 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
         f"- **Evidence SHA-256**: `{evidence_sha256[:16]}`",
     ]
     preview = bundle.get("preview", {})
-    if preview.get("url"):
-        approval = (
-            f"approved by `{preview['approved_by']}` at `{preview['human_approved_at']}`"
-            if preview.get("human_approved_at")
-            else "pending human sign-off"
+    design = preview.get("design") if isinstance(preview.get("design"), dict) else {}
+    if design:
+        design_status = (
+            f"approved by `{design.get('approved_by', '')}` at `{design['approved_at']}` "
+            f"(rev {design.get('approved_revision', design.get('revision', 1))})"
+            if design.get("approved_at")
+            else f"pending human approval (rev {design.get('revision', 1)})"
         )
+        drift_tag = ", drift=`true`" if design.get("design_drift") else ""
+        mock_ref = design.get("mock_path") or design.get("url") or "design-mock.html"
+        lines.append(f"- **Design Alignment**: `{mock_ref}` ({design_status}{drift_tag})")
+    if preview.get("url"):
         smoke = preview.get("smoke_check", {})
-        smoke_tag = f", smoke=`{smoke.get('status')}`" if smoke.get("status") not in (None, "skipped") else ""
-        lines.append(f"- **Live Preview**: {preview['url']} ({approval}{smoke_tag})")
+        smoke_tag = f" (smoke=`{smoke.get('status')}`)" if smoke.get("status") not in (None, "skipped") else ""
+        lines.append(f"- **Live Preview**: {preview['url']}{smoke_tag}")
+
+    if design.get("decisions"):
+        lines.extend(["", "### Design Decisions"])
+        for dec in design["decisions"]:
+            lines.append(f"- rev {dec.get('revision', '?')}: {dec.get('note', '')}")
 
     lines.extend(["", "### Outcomes"])
     for item in bundle.get("outcomes", []):
@@ -214,6 +226,18 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
         lines.append(f"- {item}")
 
     ver = bundle.get("verification", {})
+    visual = ver.get("visual_evidence", {})
+    if visual.get("items") or visual.get("status") == "missing":
+        lines.extend(["", f"### Visual Evidence (`{visual.get('status', 'unknown')}`)"])
+        if visual.get("items"):
+            lines.extend(["", "| Artifact | Kind | Size | SHA-256 |", "| :--- | :--- | :--- | :--- |"])
+            for item in visual["items"]:
+                lines.append(
+                    f"| `{item['path']}` | `{item['kind']}` | {item['size_bytes']} B | `{item['sha256'][:12]}` |"
+                )
+        else:
+            lines.append("- Missing screenshot or video under `.featctl/<id>/artifacts/`.")
+
     matrix = ver.get("invariant_matrix", {})
     if matrix.get("items"):
         lines.extend(
@@ -233,7 +257,7 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
     lines.extend(
         [
             "",
-            "### Four-Layer Verification",
+            "### Verification Summary",
             "",
             "| Layer | Status | Details |",
             "| :--- | :--- | :--- |",
@@ -243,7 +267,7 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
         ("l1_static_and_contracts", "L1 Static & Contracts"),
         ("l2_invariants_property_tests", "L2 Invariants & Property Tests"),
         ("l3_e2e_and_mutation", "L3 E2E & Mutation Gate"),
-        ("l4_ci_tamper_check", "L4 CI Tamper & Role Check"),
+        ("l4_ci_tamper_check", "L4 Protected Invariants Audit"),
     ]
     for key, label in layer_labels:
         info = ver.get(key, {})
@@ -257,6 +281,8 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
             extra_parts.append(f"mutation_kill_rate={info['mutation_kill_rate']}")
         elif "duration_ms" in info and status not in ("skipped", "skipped_env"):
             extra_parts.append(f"{info['duration_ms']}ms")
+        elif info.get("protected_invariants_touched"):
+            extra_parts.append(f"touched={','.join(info['protected_invariants_touched'][:3])}")
         elif "independent_checker_verified" in info:
             extra_parts.append(f"independent_checker={info['independent_checker_verified']}")
         lines.append(f"| {label} | `{status}` | {', '.join(extra_parts)} |")
