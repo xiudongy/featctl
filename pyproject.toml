@@ -31,6 +31,10 @@ dev = [
 [project.scripts]
 featctl = "featctl.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/xiudongy/featctl"
+Repository = "https://github.com/xiudongy/featctl"
+
 [tool.hatch.build.targets.wheel]
 packages = ["featctl"]
 

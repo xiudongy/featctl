@@ -22,7 +22,19 @@
 环境要求：macOS 或 Linux，Python 3.12+，Git，Bash（GitHub 发布需已认证的 `gh`，GitLab 需 `glab`，本地离线演练可使用 `--forge local`）。
 
 ```bash
-pip install -e .
+# 推荐：使用 uv 隔离全局安装（无需先 git clone）
+uv tool install git+https://github.com/xiudongy/featctl.git
+
+# 或零安装直接体验
+uvx --from git+https://github.com/xiudongy/featctl.git featctl init --runtime codex
+
+# 备选：使用 pipx 安装
+pipx install git+https://github.com/xiudongy/featctl.git
+```
+
+在目标项目根目录初始化：
+
+```bash
 cd /path/to/your/project
 featctl init --runtime codex --forge github   # runtime 可选 claude | codex | antigravity
 ```

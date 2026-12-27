@@ -22,7 +22,19 @@ Fixing a bug and shipping a feature are fundamentally different problems. A bug 
 Requirements: macOS or Linux, Python 3.12+, Git, Bash (plus authenticated `gh` for GitHub or `glab` for GitLab, or `--forge local` for offline use).
 
 ```bash
-pip install -e .
+# Recommended: isolated global install via uv (no git clone required)
+uv tool install git+https://github.com/xiudongy/featctl.git
+
+# Or run once without installing
+uvx --from git+https://github.com/xiudongy/featctl.git featctl init --runtime codex
+
+# Alternative via pipx
+pipx install git+https://github.com/xiudongy/featctl.git
+```
+
+Initialize inside your project repository:
+
+```bash
 cd /path/to/your/project
 featctl init --runtime codex --forge github   # runtime: claude | codex | antigravity
 ```
