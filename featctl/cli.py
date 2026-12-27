@@ -1,10 +1,12 @@
-"""Four-command featctl v2 CLI: init, preview, bundle, ship."""
+"""featctl v0.3.0 CLI: init, new, preview, bundle, ship, learn."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -18,10 +20,19 @@ from featctl.bundle import (
     safe_read_json,
     utc_now_iso,
 )
-from featctl.config import DEFAULT_TOML, classify_risk, load_settings
-from featctl.forge import get_forge, git_actor, git_changed_files, git_current_branch, git_head_sha, git_root, run_git
+from featctl.config import DEFAULT_TOML, classify_risk, explain_risk, load_settings
+from featctl.forge import (
+    get_forge,
+    git_actor,
+    git_changed_files,
+    git_create_worktree,
+    git_current_branch,
+    git_head_sha,
+    git_root,
+    run_git,
+)
 from featctl.outcome import parse_outcome, scaffold_outcome
-from featctl.verify import run_verification_funnel, scan_privacy
+from featctl.verify import run_shell_layer, run_verification_funnel, scan_privacy
 
 RUNTIME_SKILL_DIRS: dict[str, Path] = {
     "claude": Path(".claude/commands/featctl"),
@@ -36,9 +47,25 @@ def _feature_dir(root: Path, feature_id: str) -> Path:
     return root / ".featctl" / feature_id
 
 
+def _memory_path(root: Path) -> Path:
+    return root / ".featctl" / "memory.md"
+
+
+def _read_repo_learnings(root: Path) -> list[str]:
+    path = _memory_path(root)
+    if not path.exists() or path.is_symlink():
+        return []
+    return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip().startswith("- ")]
+
+
 def _ensure_not_inside_featctl(cwd: Path) -> None:
-    if ".featctl" in cwd.parts:
-        raise FeatctlError("Run featctl from the repository root checkout, not inside .featctl/.")
+    # Allow running inside an isolated `.featctl/worktrees/<id>` checkout,
+    # while still blocking direct execution inside `.featctl/<id>` metadata dirs.
+    parts = cwd.parts
+    if ".featctl" in parts:
+        idx = parts.index(".featctl")
+        if not (idx + 1 < len(parts) and parts[idx + 1] == "worktrees"):
+            raise FeatctlError("Run featctl from the repository root (or a featctl worktree), not inside .featctl/ metadata.")
 
 
 def _install_skill(root: Path, runtime: str) -> str:
@@ -52,6 +79,19 @@ def _install_skill(root: Path, runtime: str) -> str:
             dst_file.parent.mkdir(parents=True, exist_ok=True)
             dst_file.write_text(src_file.read_text(encoding="utf-8"), encoding="utf-8")
     return str(target.relative_to(root))
+
+
+def _parse_env_pairs(pairs: list[str]) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    for item in pairs:
+        if "=" not in item:
+            raise FeatctlError(f"Invalid --env value '{item}'; expected KEY=VALUE.")
+        k, v = item.split("=", 1)
+        key = k.strip()
+        if not key:
+            raise FeatctlError(f"Invalid --env value '{item}'; key must not be empty.")
+        parsed[key] = v
+    return parsed
 
 
 def cmd_init(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -80,6 +120,44 @@ def cmd_init(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     }
 
 
+def cmd_new(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    settings = load_settings(root)
+    base_ref = args.base or settings.forge.base_branch
+    slug = re.sub(r"[^a-zA-Z0-9]+", "-", args.feature_id).strip("-").lower() or "feature"
+    branch_name = args.branch or f"feat/{slug}"
+
+    target_root = root
+    worktree_created = ""
+    if args.worktree:
+        wt_path = root / ".featctl" / "worktrees" / args.feature_id
+        git_create_worktree(root, branch_name=branch_name, worktree_path=wt_path, base_ref=base_ref)
+        target_root = wt_path
+        worktree_created = str(wt_path)
+
+    fdir = _feature_dir(target_root, args.feature_id)
+    outcome_path = fdir / "outcome.md"
+    scaffold_outcome(
+        outcome_path,
+        args.feature_id,
+        title=args.title or f"Feature {args.feature_id}",
+        tier=args.tier,
+        flag=args.flag,
+    )
+    outcome = parse_outcome(outcome_path, expected_id=args.feature_id)
+    learnings = _read_repo_learnings(root)
+
+    return {
+        "command": "new",
+        "feature_id": outcome.feature_id,
+        "declared_tier": outcome.declared_tier,
+        "feature_flag": outcome.feature_flag,
+        "outcome_path": str(outcome_path.relative_to(target_root)),
+        "worktree_path": worktree_created or None,
+        "branch": branch_name if args.worktree else git_current_branch(root),
+        "repo_learnings": learnings,
+    }
+
+
 def cmd_preview(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     settings = load_settings(root)
     fdir = _feature_dir(root, args.feature_id)
@@ -91,11 +169,20 @@ def cmd_preview(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     preview_file = fdir / "preview.json"
     state = safe_read_json(preview_file)
 
+    preview_env: dict[str, str] = dict(settings.preview.env)
+    if outcome.feature_flag:
+        preview_env[outcome.feature_flag] = "1"
+        preview_env["FEATCTL_FEATURE_FLAG"] = outcome.feature_flag
+    preview_env["FEATCTL_FEATURE_ID"] = outcome.feature_id
+    preview_env.update(_parse_env_pairs(args.env))
+
     url = args.url or state.get("url") or settings.preview.url_pattern.format(id=args.feature_id.lower())
     if settings.preview.up_command and not args.approve and not args.url:
+        proc_env = {**os.environ, **preview_env, "FEATCTL_PREVIEW_URL": url}
         proc = subprocess.run(
             ["bash", "-lc", settings.preview.up_command],
             cwd=root,
+            env=proc_env,
             capture_output=True,
             text=True,
             check=False,
@@ -106,10 +193,29 @@ def cmd_preview(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         if last.startswith("http://") or last.startswith("https://"):
             url = last
 
+    smoke_cmd = args.smoke_command or settings.preview.smoke_command
+    if smoke_cmd and not args.approve:
+        smoke_env = {**preview_env, "FEATCTL_PREVIEW_URL": url}
+        smoke_res = run_shell_layer(smoke_cmd, root, extra_env=smoke_env)
+        state["smoke_check"] = {
+            "status": smoke_res.status,
+            "exit_code": smoke_res.exit_code,
+            "duration_ms": smoke_res.duration_ms,
+            **smoke_res.details,
+        }
+        if smoke_res.status == "fail":
+            atomic_write_json(preview_file, state)
+            raise FeatctlError(
+                f"Live Preview smoke check failed (exit {smoke_res.exit_code}): "
+                f"{smoke_res.details.get('stderr_tail', 'no output')}"
+            )
+
     head = git_head_sha(root)
     state["url"] = url
     state["commit_sha"] = head
     state["updated_at"] = utc_now_iso()
+    if outcome.feature_flag:
+        state["feature_flag"] = outcome.feature_flag
 
     if args.approve:
         state["human_approved_at"] = utc_now_iso()
@@ -133,9 +239,10 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     base_ref = args.base or settings.forge.base_branch
     base_sha = run_git(root, "rev-parse", base_ref)
     head_sha = git_head_sha(root)
-    changed = git_changed_files(root, base_ref)
+    changed = git_changed_files(root, base_ref, include_working_tree=not args.committed_only)
 
     risk_tier, risk_reasons = classify_risk(changed, settings.risk_rules, outcome.declared_tier)
+    risk_explanation = explain_risk(changed, settings.risk_rules, outcome.declared_tier)
     preview_state = safe_read_json(fdir / "preview.json")
     builder_actor = git_actor(root)
 
@@ -167,6 +274,8 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         risk_tier=risk_tier,
         builder_actor=builder_actor,
         checker_actor=checker_actor,
+        scoped=args.scoped,
+        invariant_items=outcome.invariant_items,
     )
 
     bundle = build_evidence_bundle(
@@ -181,19 +290,24 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         checker_review=checker_review,
         builder_actor=builder_actor,
         settings=settings,
+        risk_explanation=risk_explanation,
     )
 
     bundle_path = fdir / "evidence-bundle.json"
     digest = atomic_write_json(bundle_path, bundle)
-    return {
+    out: dict[str, Any] = {
         "command": "bundle",
         "feature_id": outcome.feature_id,
         "bundle_path": str(bundle_path.relative_to(root)),
         "evidence_sha256": digest,
         "risk_tier": risk_tier,
+        "invariant_coverage": verification.get("invariant_matrix", {}),
         "ready_to_ship": bundle["ready_to_ship"],
         "blockers": bundle["blockers"],
     }
+    if args.explain:
+        out["risk_explanation"] = risk_explanation
+    return out
 
 
 def cmd_ship(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -250,6 +364,48 @@ def cmd_ship(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     }
 
 
+def cmd_learn(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    path = _memory_path(root)
+    if args.list and not args.note:
+        return {
+            "command": "learn",
+            "memory_path": str(path.relative_to(root)),
+            "entries": _read_repo_learnings(root),
+        }
+
+    notes = [n.strip() for n in args.note if n.strip()]
+    if not notes:
+        raise FeatctlError("Provide at least one --note '<learning>' or pass --list.")
+
+    for note in notes:
+        hits = scan_privacy(note, root=root)
+        if hits:
+            raise FeatctlError(f"Privacy scanner blocked learning note (categories: {', '.join(hits)}).")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing_text = path.read_text(encoding="utf-8") if path.exists() else "# featctl Repository Learnings\n\n"
+    existing_lines = set(existing_text.splitlines())
+    day = utc_now_iso()[:10]
+    added: list[str] = []
+    for note in notes:
+        entry = f"- [{day}] [{args.feature_id}] [{args.category}] {note}"
+        if entry not in existing_lines:
+            added.append(entry)
+            existing_lines.add(entry)
+
+    if added:
+        sep = "" if existing_text.endswith("\n") else "\n"
+        path.write_text(f"{existing_text}{sep}" + "\n".join(added) + "\n", encoding="utf-8")
+
+    return {
+        "command": "learn",
+        "feature_id": args.feature_id,
+        "memory_path": str(path.relative_to(root)),
+        "added": added,
+        "total_entries": len(_read_repo_learnings(root)),
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="featctl", description="Outcome & Preview-First Feature Delivery Harness")
     parser.add_argument("--version", action="version", version=f"featctl {__version__}")
@@ -260,16 +416,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--forge", choices=["github", "gitlab", "local"], default="github")
     p_init.add_argument("--force", action="store_true")
 
+    p_new = sub.add_parser("new", help="Scaffold outcome.md and optionally create an isolated git worktree")
+    p_new.add_argument("feature_id")
+    p_new.add_argument("--title", default="")
+    p_new.add_argument("--tier", type=int, choices=[1, 2, 3], default=1)
+    p_new.add_argument("--flag", default="")
+    p_new.add_argument("--worktree", action="store_true", help="Create isolated git worktree under .featctl/worktrees/<id>")
+    p_new.add_argument("--base", default="")
+    p_new.add_argument("--branch", default="")
+
     p_prev = sub.add_parser("preview", help="Create/validate outcome.md and manage Ephemeral Live Preview")
     p_prev.add_argument("feature_id")
     p_prev.add_argument("--title", default="")
     p_prev.add_argument("--url", default="")
+    p_prev.add_argument("--env", action="append", default=[], help="Extra KEY=VALUE env vars for preview/smoke commands")
+    p_prev.add_argument("--smoke-command", default="", help="Override preview.smoke_command healthcheck")
     p_prev.add_argument("--approve", action="store_true", help="Record human Live Preview sign-off")
     p_prev.add_argument("--approver", default="")
 
     p_bun = sub.add_parser("bundle", help="Run four-layer verification and emit evidence-bundle.json")
     p_bun.add_argument("feature_id")
     p_bun.add_argument("--base", default="")
+    p_bun.add_argument("--scoped", action="store_true", help="Use verification.scoped_test_map for fast L2 inner loop")
+    p_bun.add_argument("--explain", action="store_true", help="Print detailed risk-rule matching explanation")
+    p_bun.add_argument("--committed-only", action="store_true", help="Only inspect committed diff (ignore working tree)")
     p_bun.add_argument("--checker-approve", action="store_true")
     p_bun.add_argument("--checker", default="")
     p_bun.add_argument("--notes", default="")
@@ -278,6 +448,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ship.add_argument("feature_id")
     p_ship.add_argument("--base", default="")
     p_ship.add_argument("--dry-run", action="store_true")
+
+    p_learn = sub.add_parser("learn", help="Record verified repo gotchas into .featctl/memory.md")
+    p_learn.add_argument("feature_id", nargs="?", default="REPO")
+    p_learn.add_argument("--note", action="append", default=[], help="Concise verified learning (repeatable)")
+    p_learn.add_argument("--category", choices=["gotcha", "invariant", "testing", "architecture"], default="gotcha")
+    p_learn.add_argument("--list", action="store_true", help="List recorded repository learnings")
 
     return parser
 
@@ -291,9 +467,11 @@ def main(argv: list[str] | None = None) -> int:
         root = git_root(cwd)
         handlers = {
             "init": cmd_init,
+            "new": cmd_new,
             "preview": cmd_preview,
             "bundle": cmd_bundle,
             "ship": cmd_ship,
+            "learn": cmd_learn,
         }
         payload = handlers[args.subcommand](args, root)
         print(json.dumps(payload, indent=2, ensure_ascii=False))

@@ -1,4 +1,4 @@
-"""Git helpers and pluggable ForgeAdapter Protocol (GitHub, GitLab, Local)."""
+"""Git helpers, worktree isolation, and pluggable ForgeAdapter Protocol (GitHub, GitLab, Local)."""
 
 from __future__ import annotations
 
@@ -36,13 +36,73 @@ def git_current_branch(root: Path) -> str:
     return run_git(root, "rev-parse", "--abbrev-ref", "HEAD")
 
 
-def git_changed_files(root: Path, base_ref: str) -> list[str]:
-    """Return sorted relative POSIX paths changed between base_ref and HEAD."""
+def _clean_rel_paths(raw: str) -> set[str]:
+    paths: set[str] = set()
+    for line in raw.splitlines():
+        item = line.strip()
+        if not item:
+            continue
+        if item == ".featctl" or item.startswith(".featctl/"):
+            continue
+        paths.add(item)
+    return paths
+
+
+def git_changed_files(
+    root: Path,
+    base_ref: str,
+    *,
+    include_working_tree: bool = True,
+) -> list[str]:
+    """Return sorted relative POSIX paths changed between base_ref and HEAD (+ working tree/untracked)."""
     try:
-        out = run_git(root, "diff", "--name-only", f"{base_ref}...HEAD")
+        committed = run_git(root, "diff", "--name-only", f"{base_ref}...HEAD")
     except FeatctlError:
-        out = run_git(root, "diff", "--name-only", base_ref, "HEAD")
-    return sorted({line.strip() for line in out.splitlines() if line.strip()})
+        committed = run_git(root, "diff", "--name-only", base_ref, "HEAD")
+
+    changed = _clean_rel_paths(committed)
+    if include_working_tree:
+        for git_args in (
+            ("diff", "--cached", "--name-only"),
+            ("diff", "--name-only"),
+            ("ls-files", "--others", "--exclude-standard"),
+        ):
+            try:
+                changed |= _clean_rel_paths(run_git(root, *git_args))
+            except FeatctlError:
+                pass
+    return sorted(changed)
+
+
+def git_create_worktree(
+    root: Path,
+    *,
+    branch_name: str,
+    worktree_path: Path,
+    base_ref: str,
+) -> Path:
+    """Create an isolated git worktree on branch_name starting from base_ref."""
+    if worktree_path.exists():
+        return worktree_path
+    worktree_path.parent.mkdir(parents=True, exist_ok=True)
+    # Reuse branch if it already exists, otherwise create a new branch from base_ref.
+    branch_exists = subprocess.run(
+        ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+        cwd=root,
+        check=False,
+    ).returncode == 0
+    if branch_exists:
+        run_git(root, "worktree", "add", str(worktree_path), branch_name)
+    else:
+        run_git(root, "worktree", "add", "-b", branch_name, str(worktree_path), base_ref)
+    return worktree_path
+
+
+def git_remove_worktree(root: Path, worktree_path: Path) -> None:
+    """Remove an isolated git worktree safely."""
+    if not worktree_path.exists():
+        return
+    run_git(root, "worktree", "remove", "--force", str(worktree_path))
 
 
 def git_actor(root: Path) -> str:

@@ -26,7 +26,9 @@ class ForgeConfig:
 class PreviewConfig:
     provider: str = "command"
     up_command: str = ""
+    smoke_command: str = ""
     url_pattern: str = "https://preview-{id}.local"
+    env: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,10 @@ class VerificationConfig:
     l1_command: str = ""
     l2_command: str = ""
     l3_e2e_command: str = ""
+    l1_requires_env: tuple[str, ...] = ()
+    l2_requires_env: tuple[str, ...] = ()
+    l3_requires_env: tuple[str, ...] = ()
+    scoped_test_map: tuple[tuple[str, str], ...] = ()
     mutation_min_kill_rate: float = 0.80
     protected_invariant_paths: tuple[str, ...] = ("tests/invariants/**", "ontology/**")
     lockfiles: tuple[str, ...] = (
@@ -71,15 +77,22 @@ base_branch = "main"
 [preview]
 provider = "command"
 up_command = ""               # e.g. "./scripts/preview-up.sh"
+smoke_command = ""            # e.g. "curl -sf $FEATCTL_PREVIEW_URL/health"
 url_pattern = "https://preview-{{id}}.local"
 
 [verification]
 l1_command = ""               # e.g. "pytest tests/unit && ruff check ."
 l2_command = ""               # e.g. "pytest tests/invariants"
 l3_e2e_command = ""           # e.g. "pytest tests/e2e"
+l1_requires_env = []          # e.g. ["CLOUDFLARE_API_TOKEN"]
+l2_requires_env = []
+l3_requires_env = []
 mutation_min_kill_rate = 0.80
 protected_invariant_paths = ["tests/invariants/**", "ontology/**"]
 lockfiles = ["uv.lock", "package-lock.json", "pnpm-lock.yaml", "poetry.lock", "Cargo.lock"]
+
+[verification.scoped_test_map]
+# "src/domains/mcp/**" = "pytest tests/test_mcp.py"
 
 [risk_rules]
 tier3_paths = ["src/ledger/**", "src/auth/**", "migrations/irreversible/**"]
@@ -91,6 +104,12 @@ def _as_str_tuple(val: object, field_name: str) -> tuple[str, ...]:
     if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
         raise FeatctlError(f"Config field '{field_name}' must be a list of strings.")
     return tuple(val)
+
+
+def _as_str_map_tuple(val: object, field_name: str) -> tuple[tuple[str, str], ...]:
+    if not isinstance(val, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in val.items()):
+        raise FeatctlError(f"Config field '{field_name}' must be a table of string key/value pairs.")
+    return tuple((k, v) for k, v in val.items())
 
 
 def load_settings(root: Path) -> Settings:
@@ -106,8 +125,8 @@ def load_settings(root: Path) -> Settings:
         raise FeatctlError(f"Invalid .featctl.toml: {exc}") from exc
 
     version = raw.get("version", 2)
-    if version != 2:
-        raise FeatctlError(f"Unsupported .featctl.toml version: {version} (expected 2).")
+    if version not in (2, 3):
+        raise FeatctlError(f"Unsupported .featctl.toml version: {version} (expected 2 or 3).")
 
     f_raw = raw.get("forge", {})
     provider = str(f_raw.get("provider", "github"))
@@ -130,17 +149,26 @@ def load_settings(root: Path) -> Settings:
     defaults_r = RiskRulesConfig()
 
     return Settings(
-        version=2,
+        version=int(version),
         forge=ForgeConfig(provider=provider, auto_merge="off", base_branch=base_branch),
         preview=PreviewConfig(
             provider=str(p_raw.get("provider", "command")),
             up_command=str(p_raw.get("up_command", "")),
+            smoke_command=str(p_raw.get("smoke_command", "")),
             url_pattern=str(p_raw.get("url_pattern", "https://preview-{id}.local")),
+            env=_as_str_map_tuple(p_raw.get("env", {}), "preview.env"),
         ),
         verification=VerificationConfig(
             l1_command=str(v_raw.get("l1_command", "")),
             l2_command=str(v_raw.get("l2_command", "")),
             l3_e2e_command=str(v_raw.get("l3_e2e_command", "")),
+            l1_requires_env=_as_str_tuple(v_raw.get("l1_requires_env", []), "verification.l1_requires_env"),
+            l2_requires_env=_as_str_tuple(v_raw.get("l2_requires_env", []), "verification.l2_requires_env"),
+            l3_requires_env=_as_str_tuple(v_raw.get("l3_requires_env", []), "verification.l3_requires_env"),
+            scoped_test_map=_as_str_map_tuple(
+                v_raw.get("scoped_test_map", {}),
+                "verification.scoped_test_map",
+            ),
             mutation_min_kill_rate=min_kill,
             protected_invariant_paths=_as_str_tuple(
                 v_raw.get("protected_invariant_paths", list(defaults_v.protected_invariant_paths)),
@@ -182,6 +210,35 @@ def glob_match(path: str, pattern: str) -> bool:
 
 def matches_any(path: str, patterns: tuple[str, ...]) -> bool:
     return any(glob_match(path, pat) for pat in patterns)
+
+
+def explain_risk(
+    changed_files: list[str],
+    rules: RiskRulesConfig,
+    declared_tier: RiskTier = "tier_1",
+) -> dict[str, object]:
+    """Return a transparent breakdown of which files matched which risk rules."""
+    tier3_matches: list[dict[str, str]] = []
+    tier2_matches: list[dict[str, str]] = []
+    for f in changed_files:
+        for pat in rules.tier3_paths:
+            if glob_match(f, pat):
+                tier3_matches.append({"file": f, "rule": pat})
+                break
+        else:
+            for pat in rules.tier2_paths:
+                if glob_match(f, pat):
+                    tier2_matches.append({"file": f, "rule": pat})
+                    break
+    effective, reasons = classify_risk(changed_files, rules, declared_tier)
+    return {
+        "declared_tier": declared_tier,
+        "effective_tier": effective,
+        "changed_file_count": len(changed_files),
+        "tier3_matches": tier3_matches,
+        "tier2_matches": tier2_matches,
+        "reasons": reasons,
+    }
 
 
 def classify_risk(

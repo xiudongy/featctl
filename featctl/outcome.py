@@ -12,23 +12,30 @@ from featctl.config import RiskTier
 OUTCOME_TEMPLATE = """\
 # {feature_id}: {title}
 
-- **Risk Tier**: Tier 1
+- **Risk Tier**: Tier {tier_num}
 - **Rollout**: Feature Flag `{flag}` (default off)
 
 ## Outcome
 1. Describe the observable user or system outcome to achieve.
 
 ## Invariants
-1. State a non-negotiable business rule or backward-compatibility invariant.
+1. [INV-01] State a non-negotiable business rule or backward-compatibility invariant.
 
 ## Non-Goals
 - Explicitly list what this feature will not change.
 """
 
 _TIER_RE = re.compile(r"tier\s*[_\-\s]?(1|2|3)", re.IGNORECASE)
-_HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
+_HEADING_RE = re.compile(r"^##\s+(?:\d+\.\s*)?(.+?)\s*$")
 _ITEM_RE = re.compile(r"^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$")
 _FLAG_RE = re.compile(r"`([a-zA-Z0-9_.\-]+)`")
+_INV_ID_RE = re.compile(r"^(?:\[(INV-\d+)\]|(INV-\d+)\s*[:\-])\s*(.+)$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class InvariantItem:
+    id: str
+    text: str
 
 
 @dataclass(frozen=True)
@@ -41,10 +48,11 @@ class OutcomeDoc:
     outcomes: tuple[str, ...]
     invariants: tuple[str, ...]
     non_goals: tuple[str, ...]
+    invariant_items: tuple[InvariantItem, ...] = ()
 
 
 def _normalize_section(heading: str) -> str:
-    lower = heading.lower()
+    lower = heading.strip().lower()
     if lower.startswith("outcome"):
         return "outcome"
     if lower.startswith("invariant"):
@@ -52,6 +60,26 @@ def _normalize_section(heading: str) -> str:
     if lower.startswith("non-goal") or lower.startswith("non goal"):
         return "non_goals"
     return ""
+
+
+def _parse_invariant_items(raw_items: list[str]) -> tuple[InvariantItem, ...]:
+    items: list[InvariantItem] = []
+    used_ids: set[str] = set()
+    auto_idx = 1
+    for raw in raw_items:
+        m = _INV_ID_RE.match(raw)
+        if m:
+            inv_id = (m.group(1) or m.group(2)).upper()
+            text = m.group(3).strip()
+        else:
+            while f"INV-{auto_idx:02d}" in used_ids:
+                auto_idx += 1
+            inv_id = f"INV-{auto_idx:02d}"
+            auto_idx += 1
+            text = raw
+        used_ids.add(inv_id)
+        items.append(InvariantItem(id=inv_id, text=text))
+    return tuple(items)
 
 
 def parse_outcome(path: Path, expected_id: str | None = None) -> OutcomeDoc:
@@ -93,7 +121,10 @@ def parse_outcome(path: Path, expected_id: str | None = None) -> OutcomeDoc:
             sections[current_section].append(item_match.group(1).strip())
 
     if not title_line:
-        raise FeatctlError(f"Outcome document must start with a '# <ID>: <Title>' heading: {path}")
+        raise FeatctlError(
+            f"Outcome document must start with a '# <ID>: <Title>' heading: {path}. "
+            "Tip: run `featctl new <ID>` to scaffold a valid outcome.md."
+        )
 
     if ":" in title_line:
         fid, title = [part.strip() for part in title_line.split(":", 1)]
@@ -102,12 +133,19 @@ def parse_outcome(path: Path, expected_id: str | None = None) -> OutcomeDoc:
         title = title_line
 
     if not sections["outcome"]:
-        raise FeatctlError("outcome.md must contain at least one item under '## Outcome'.")
+        raise FeatctlError(
+            "outcome.md must contain at least one item under '## Outcome'. "
+            "Example:\n## Outcome\n1. Observable user outcome."
+        )
     if not sections["invariants"]:
-        raise FeatctlError("outcome.md must contain at least one item under '## Invariants'.")
+        raise FeatctlError(
+            "outcome.md must contain at least one item under '## Invariants'. "
+            "Example:\n## Invariants\n1. [INV-01] Non-negotiable system rule."
+        )
 
     flag_match = _FLAG_RE.search(rollout_line)
     feature_flag = flag_match.group(1) if flag_match else ""
+    invariant_items = _parse_invariant_items(sections["invariants"])
 
     return OutcomeDoc(
         feature_id=fid,
@@ -118,19 +156,30 @@ def parse_outcome(path: Path, expected_id: str | None = None) -> OutcomeDoc:
         outcomes=tuple(sections["outcome"]),
         invariants=tuple(sections["invariants"]),
         non_goals=tuple(sections["non_goals"]),
+        invariant_items=invariant_items,
     )
 
 
-def scaffold_outcome(path: Path, feature_id: str, title: str = "New Feature") -> Path:
+def scaffold_outcome(
+    path: Path,
+    feature_id: str,
+    title: str = "New Feature",
+    *,
+    tier: int = 1,
+    flag: str = "",
+) -> Path:
     """Create a starter one-page outcome.md if it does not already exist."""
     if path.exists():
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", feature_id).strip("_").lower() or "feature"
+    tier_num = tier if tier in (1, 2, 3) else 1
+    flag_name = flag.strip() or f"{slug}_enabled"
     content = OUTCOME_TEMPLATE.format(
         feature_id=feature_id,
         title=title,
-        flag=f"{slug}_enabled",
+        tier_num=tier_num,
+        flag=flag_name,
     )
     path.write_text(content, encoding="utf-8")
     return path
