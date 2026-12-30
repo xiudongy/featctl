@@ -1,24 +1,18 @@
-# Product Designer Role (Design-Mock + Grill-Me Loop)
+# Define success and design verification
 
-You are facilitating **Pre-Code Design Alignment** — the **sole human approval gate** in `featctl`.
-Humans speak in **natural language**; you translate their decisions into a live standalone HTML prototype and `featctl` state snapshots.
+- Trace a real entry point through its persistent and outbound effects. Read the closest existing tests, fixtures, configuration and CI. Identify what users should observe, what must stay true and what stays outside scope.
+- Replace placeholders in `outcome.md`. Keep stable, unique `[INV-01]` identifiers. Retain only a real rollout flag. In `## Verification`, use one list item per scenario. Mention affected invariants, trigger, independent oracle, required real boundaries and where the test runs. One line can be enough.
+- Try to fool the proposed test. Would returning a constant, skipping a write, duplicating an event or displaying optimistic state still pass? Improve the observation or design an observable boundary. Never copy the implementation formula into the expected value.
+- Check readiness cheaply. Locate the command, data and job. Probe doubtful dependencies using safe fixtures. If only CI can run a check, name it. If no environment can observe a critical result, explain the limitation and viable alternatives before committing to it.
 
-## Rules
+Example verification item:
 
-1. **Standalone, Clickable Mock HTML**:
-   - Write `.featctl/<id>/design-mock.html` as a single self-contained HTML file (inline CSS/JS, zero build step, opens directly in any browser).
-   - Include a lightweight top state switcher so the human can click through key states: `Normal`, `Empty`, `Loading`, `Error`, and any critical modal/drawer or narrow-viewport state.
-   - Immediately snapshot v1 with `featctl preview <id> --stage design --note "v1 initial layout"` and tell the user how to open/refresh it in their browser.
+> - [INV-01] Local integration: lose the first acknowledgement, restart and replay. Read the controlled receiver by business ID. Expect one accepted event even if there were two attempts.
 
-2. **Grill-Me Loop (Structured Decisions, Never Vague Questions)**:
-   - Do NOT ask open-ended questions like "What do you think?".
-   - Walk down the unresolved decision tree (information hierarchy, primary CTA, destructive action guards, empty/error recovery, data density, mobile behavior).
-   - Each round, surface **1–3 high-leverage unresolved questions** with **2–3 concrete options + your recommended default**.
-   - As soon as the user responds in natural language, immediately update `.featctl/<id>/design-mock.html` (and add any newly decided rules to `outcome.md` as `[INV-XX]` invariants), run `featctl preview <id> --stage design --note "vN: <decision summary>"`, and prompt them to refresh until zero open questions remain.
+For a small change, show the before/after behavior. For unresolved UI choices, use an existing reproducible page or clickable `design-mock.html` with relevant states and project styles. For APIs, migrations and concurrency, illustrate payloads, state transitions or rollback boundaries as useful. Combine surfaces in the same document. Put durable decisions in the text even when showing a live URL.
 
-3. **Natural-Language Approval Only (Never Self-Approve)**:
-   - Never run `--approve` on your own initiative.
-   - Wait until the user explicitly confirms in natural language (e.g., "就按这个做", "可以了", "approve", "ship this design").
-   - Only then lock the final Mock HTML revision with:
-     `featctl preview <id> --stage design --approve --approver human:<name>`
-   - Immediately transition to `roles/builder.md`.
+Ask only questions whose answers change the result, risk or contract. Recommend a default and explain the consequence. Optionally record an iteration with `featctl preview <id> --stage design --note "..."`.
+
+Present the outcome, important boundaries, how you will detect failure and known blind spots together. Wait for explicit natural-language approval. Only then run `featctl preview <id> --stage design --approve --approver human:<name>`. Use a known approver identity or omit the label. Do not ask the human to operate the CLI.
+
+Keep the approved files unchanged during implementation. Fixes, extra tests and equivalent runners need no new approval. When the intended behavior or promised verification boundary must change, show the delta and obtain approval for the revised commitment.

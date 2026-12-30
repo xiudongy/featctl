@@ -1,46 +1,30 @@
-# featctl v2 技术设计规范（Outcome & Preview-First）
+# featctl v0.5 · Verification First
 
-> 面向 AI-Native 研发团队的极薄 Feature Delivery Harness：以 **Outcome 与可体验原型前置、风险分级自治、仓库级持久化验证复利、上线后学习闭环** 为核心，彻底告别重型本地状态机与瀑布流契约官僚主义。
+[English](TECH-DESIGN.md) · [设计方案与案例](featctl-v0.5.zh-CN.md) · [Skill](../featctl/skill/SKILL.md)
 
-## 1. 六条第一性原理
+## 职责
 
-修缺陷（`fixctl`）天然存在确定的真理基线：Base 上复现失败（`exit 1`），Fix 上通过（`exit 0`）。而做 Feature 不存在预先失败的探针，真实边界是在构建与体验过程中逐步浮现的。
+Agent 在写生产代码前选择场景、独立的 Oracle 和实际环境。仓库提供工具、数据、运行预算和 CI。CLI 不选测试策略、不驱动浏览器、不调度 reviewer、不轮询 CI、不合并。checker actor 只作为复核记录。
 
-`featctl v2` 摒弃重型前置 JSON 瀑布流契约与一次性临时脚本，围绕六条原则设计：
+## 每个 Feature 的三个核心文件
 
-1. **Start with Outcomes, Not Tasks**：前置用 1 页 `outcome.md` 对齐可观测业务结果（Outcome）、不可违背红线（Invariants）与 Non-Goals。
-2. **Make Experimentation Cheap**：尽早拉起 **Ephemeral Live Preview** 让人类直接体验拍板，把试错成本降到最低。
-3. **Verification Determines Autonomy**：按变更触碰的资产与可逆性自动路由至 `tier_1`、`tier_2`、`tier_3`，硬性防降级。
-4. **Human Ownership, Agent Autonomy**：人类负责原型拍板、定义红线、高风险签发与上线授权，Agent 自治完成编码、验证与证据汇聚。
-5. **Make Knowledge an Organizational Asset**：契约测试、业务不变量与属性测试全部沉淀在主代码库与 Continuous Integration，而非用完即扔的 `.featctl/` 临时脚本。
-6. **Build the Factory While Delivering the Product**：打通 `Outcome → Preview → Verify → Ship → Monitor → Learn`，让每次线上经验回流为仓库永久护栏。
+- `outcome.md` 包含 Outcome、Invariants、Non-Goals 和 Verification 列表。验证计划用自然语言写，CLI 只执行仓库配置里的命令。
+- `preview.json` 记录批准时的正文摘要和可选 Mock 的路径与摘要。默认使用已有的 `design-mock.html`，URL 仅辅助预览。实现 commit 不影响审批。已批准文件发生变化，包括空白改动，需要恢复或确认修订。
+- `evidence-bundle.json` schema 5 记录仓库结果、本地证据摘要、输入版本和可选 Agent 说明。最终验证前后工作区都要干净。`ship` 复查工作区、HEAD、base ref、merge-base、配置、设计、预览记录和附件。base 向前推进但 merge-base 不变时，分支测试仍可复用。摘要不能证明人员身份或截图时间。
 
-## 2. 极薄四命令界面
+## Runner 输出
 
-所有命令必须从仓库主 checkout 目录执行（禁止在 `.featctl/` 内部执行）：
+沿用 TOML 中的 `l1_command`、`l2_command`、`l3_e2e_command`，在仓库中调用 Bash。验证方法由仓库组合，必跑项失败应返回非零退出码。stdout 最后一行可选输出如下格式。
 
-| 命令 | 核心职责 |
-| :--- | :--- |
-| `featctl init` | 生成 `.featctl.toml`、忽略 `.featctl/`，并按需安装面向 `claude` / `codex` / `antigravity` 的 `/featctl` Skill Pack |
-| `featctl preview <id>` | 生成/校验 `.featctl/<id>/outcome.md`，执行 `[preview] up_command` 或登记预览地址，并记录人类体验拍板（`--approve`） |
-| `featctl bundle <id>` | 计算有效风险等级（防降级），执行 L1–L4 验证漏斗，校验变异测试击杀率与独立 Product Checker 签章，输出 `.featctl/<id>/evidence-bundle.json` |
-| `featctl ship <id>` | 校验 `evidence-bundle.json` 严格匹配当前 `HEAD`，核验全部风险门禁与确定性隐私扫描，确定性渲染一页式决策视图并调用 `ForgeAdapter` 发布 Draft Pull Request |
+```json
+{"checks":[{"inv":"INV-01","case":"lost_ack","status":"pass","observed":"accepted=1","artifact":"artifacts/retry.json"}]}
+```
 
-## 3. 三档风险分级自治
+每条结果提供 `inv`、`case`、`status`，可补充 `state`、`observed`、`artifact` 字符串。附件是相对 Feature 目录的路径，只接受 `artifacts/` 下非空普通文件，禁止符号链接。报告中的 fail 即使退出码为 0 也会阻止发布。跳过、xfail、pending 和格式错误均不能算作通过。runner 不能覆盖 CLI 记录的进程结果和执行范围。未输出 JSON 仍可使用。源码引用和截图存在本身不能证明测试执行过。
 
-| 风险等级 | 典型变更 | 强制放行门禁 |
-| :--- | :--- | :--- |
-| **Tier 1 (`tier_1`)** | 可逆 Two-Way Door 增量 UI 或带关闭态 Feature Flag 的独立功能 | 所有已配置的 L1–L4 验证层通过 |
-| **Tier 2 (`tier_2`)** | 跨模块、Database Schema 迁移或 Application Programming Interface 契约变更 | L1–L4 全绿 + 人类 Live Preview `--approve` + 独立 Product Checker `--checker-approve`（与 Builder 不同身份）+ 变异测试击杀率门禁 |
-| **Tier 3 (`tier_3`)** | 核心账务/权限/安全红线或不可逆数据迁移（One-Way Door） | 满足 Tier 2 全部门禁 + L2 业务不变量/属性测试必须已配置且实测通过 |
+## Draft 发布
 
-任何新 Commit 都会自动使既有 `evidence-bundle.json` 与 Product Checker 批准失效。
-
-## 4. 仓库级四层验证漏斗与可插拔 Forge
-
-1. **L1 静态与契约护栏**：强类型检查、Lint、接口向后兼容与 Database Migration 可逆性校验。
-2. **L2 业务不变量与属性测试**：围绕共享业务 Ontology 的幂等、守恒、权限矩阵与状态机属性测试。
-3. **L3 真实环境 E2E 与变异测试门禁**：核心主干 E2E 实测，以及增量变异测试击杀率校验（`mutation_kill_rate >= mutation_min_kill_rate`）。
-4. **L4 远端防篡改与确定性脱敏**：核验受保护不变量目录未被 Builder 擅自放宽，并通过确定性 Privacy Scanner 阻断密钥与 `.env` 明文外泄。
-
-所有远端托管交互通过 4 方法 `ForgeAdapter` Protocol 解耦，内置 `GitHubAdapter`、`GitLabAdapter` 与 `LocalOfflineAdapter`，硬性锁定 `forge.auto_merge = "off"`。
+- 声明和变更路径取更高 Tier。Tier 2/3 或已启用设计需要审批。Tier 1 直接调用 CLI 可省略设计。Skill 每个业务版本确认一次。v0.4 在途审批标为 legacy，旧 bundle 需重新生成。
+- 执行失败或 smoke 失败阻止发布。缺少环境在本地标记 `skipped_env`，CI 中失败。Tier 3 要求完整 L2 通过。Tier 2/3 的 L3 若报告 mutation 分数则执行仓库阈值。L4 保护路径提示复核，无强制第二次签字。
+- 视觉模式 `auto` 在 UI 路径命中或有 Mock 时要求非空图片或视频。保留 `always` 与 `off`。Agent 核对页面状态和断言。CLI 不上传附件。用 `bundle --summary` 提供可访问的报告链接，发布前检查敏感数据。
+- `ready_to_ship` 只判断 Draft 发布条件。`ship --dry-run` 在本地复查证据和对外文本，实际发布再核对 origin 的分支和目标。本地模式无需联网。Agent 继续跟进 PR 触发的 CI，merge policy 由仓库管理。

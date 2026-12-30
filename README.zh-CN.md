@@ -1,75 +1,55 @@
 # featctl
 
-[English README](README.md) · [技术设计规范 (ZH)](docs/TECH-DESIGN.zh-CN.md) · [Technical Design (EN)](docs/TECH-DESIGN.md)
+[English](README.md) · [技术设计](docs/TECH-DESIGN.zh-CN.md) · [v0.5 设计方案](docs/featctl-v0.5.zh-CN.md)
 
-面向 AI Coding Agent（**Claude Code**、**Codex**、**Antigravity**）的 **Outcome & Preview-First**、风险分级自治的 Feature Delivery Harness 与 `/featctl` Skill Pack。
+**Define success. Design verification. Build autonomously. Ship with evidence.**
 
-零第三方运行时依赖，纯 Python 3.12+ 标准库实现。
+featctl 为 Claude Code、Codex 和 Antigravity 提供六条 CLI 命令和一套 Skill。Skill 指挥 Agent 在编码前找出重要的失效场景，设计能发现错误的验证办法。人用自然语言确认业务承诺。CLI 执行仓库命令，把证据关联到实际提交，发布 Draft PR，永不自动合并。
 
-## 为什么需要 featctl？
+## 开始使用
 
-修 Bug 和做 Feature 是两种截然不同的工程问题：修 Bug 天然存在确定的真理基线（Base 复现失败、Fix 通过），而做 Feature 没有现成的失败探针——大量真实边界是在构建与体验过程中才浮现的。
-
-`featctl` 拒绝“写代码前锁死 50 行瀑布流 JSON 契约”和“用完即扔的临时探针脚本”，转而围绕四条原则构建极薄 Harness：
-
-1. **Outcome & Preview First**：先用 1 页 `outcome.md` 对齐业务结果（Outcome）、带编号的不可违背红线（`[INV-01]` Invariants）与 Non-Goals，支持一键拉起隔离 Git worktree 与带自动冒烟校验、Feature Flag 注入的 **Ephemeral Live Preview**。
-2. **Verification Determines Autonomy**：自动扫描已提交、暂存、未暂存与未跟踪的新增文件，按路径与可逆性划分 **Tier 1（Two-Way Door）**、**Tier 2（跨模块 / Schema / API）** 与 **Tier 3（One-Way Door / 核心账务 / 权限）**，硬性禁止降级，并支持 `--explain` 透明诊断。
-3. **仓库级持久化验证复利**：直接驱动主代码库里的 L1–L4 验证漏斗，支持本地环境变量感知（本地 `skipped_env`、CI 严格 `fail`）、按变更路径路由局部 L2（`--scoped`），以及自动扫描测试文件生成的 **Invariant-to-Test 覆盖矩阵**。
-4. **一页式决策视图 + 仓库知识复利**：汇聚为标准化 `evidence-bundle.json` 与 Draft Pull Request 决策视图（硬编码 `auto_merge = "off"`，永不自动合并），并通过 `featctl learn` 沉淀脱敏后的仓库经验。
-
-## 快速开始
-
-环境要求：macOS 或 Linux，Python 3.12+，Git，Bash（GitHub 发布需已认证的 `gh`，GitLab 需 `glab`，本地离线演练可使用 `--forge local`）。
+需要 Python 3.12+、Git、Bash 和 macOS 或 Linux。运行时零第三方依赖。远端发布需要 `origin` 及已登录的 `gh` 或 `glab`。
 
 ```bash
-# 推荐：使用 uv 隔离全局安装（无需先 git clone）
 uv tool install git+https://github.com/xiudongy/featctl.git
-
-# 升级到最新版本
-uv tool upgrade featctl
-
-# 或零安装直接体验
-uvx --from git+https://github.com/xiudongy/featctl.git featctl init --runtime codex
-
-# 备选：使用 pipx 安装
-pipx install git+https://github.com/xiudongy/featctl.git
-```
-
-在目标项目根目录初始化：
-
-```bash
 cd /path/to/your/project
-featctl init --runtime codex --forge github   # runtime 可选 claude | codex | antigravity
+featctl init --runtime codex --forge github
 ```
 
-## 六条核心命令
+Runtime 可选 `claude`、`codex`、`antigravity`。离线演练使用 `--forge local`。在生成的 `.featctl.toml` 中填入项目已有的测试命令。检查并提交初始化文件后再开分支。升级后再次执行 `init --runtime …` 刷新 Skill，省略 `--force` 即可保留现有配置。
 
-| 命令 | 职责 |
-| :--- | :--- |
-| `featctl init` | 生成 `.featctl.toml`、将 `.featctl/` 加入 `.gitignore`，并按需安装 `/featctl` Skill Pack |
-| `featctl new <id>` | 一键脚手架 `.featctl/<id>/outcome.md`（支持 `--tier`、`--flag`、`--title`），可选创建隔离 Git worktree（`--worktree`），并自动展示 `.featctl/memory.md` 历史经验 |
-| `featctl preview <id>` | 校验 `outcome.md`，自动注入 Feature Flag 环境变量并执行 `smoke_command` 实时冒烟验证，记录人类体验拍板（`--approve`） |
-| `featctl bundle <id>` | 计算有效风险等级（`--explain` 输出命中路径与规则），运行环境感知 / `--scoped` L1–L4 漏斗，生成 `INV-XX` 覆盖矩阵与 `evidence-bundle.json` |
-| `featctl ship <id>` | 校验 `HEAD` 与证据匹配、核验风险门禁、冒烟结果与确定性隐私扫描，创建或更新 Draft Pull Request（支持 `--dry-run` 预览） |
-| `featctl learn [id]` | 将经隐私扫描、自动去重的仓库踩坑经验沉淀到 `.featctl/memory.md`（支持 `--note`、`--category`、`--list`），后续 `featctl new` 自动召回 |
+给 Agent 一段业务目标并要求使用 `/featctl EXPORT-7`。Agent 会在 `.featctl/EXPORT-7/outcome.md` 写下成功条件和验证办法。只有需要讨论交互时才制作 Mock，纯后端可以只用 Markdown。
 
-## v0.3.0 核心升级
+```markdown
+# EXPORT-7: 导出重试
+## Outcome
+- 导出超时后，worker 重启仍能完成交付。
+## Invariants
+- [INV-01] 每个导出 ID 最多被接收端接受一次。
+## Non-Goals
+- 不改导出文件格式。
+## Verification
+- [INV-01] 首次接受后丢弃响应，重启并重放。允许多次发送，可控接收端最终只接受一次。
+```
 
-- **Worktree 隔离 + 未跟踪文件感知**：`featctl new <id> --worktree` 直接拉起隔离工作树避免脏分支污染；风险分类器同时覆盖已提交、暂存、未暂存和未跟踪的新增文件（自动排除 `.featctl/`），杜绝未提交新文件漏判为 `tier_1`。
-- **可执行 Live Preview 与 Feature Flag 注入**：支持在 `.featctl.toml` 配置 `preview.smoke_command` 与 `preview.env`（或命令行 `--smoke-command` / `--env KEY=VAL`），自动注入 `outcome.md` 声明的 Feature Flag 与 `FEATCTL_PREVIEW_URL`。
-- **可执行不变量矩阵（Invariant-to-Test Matrix）**：`outcome.md` 支持 `[INV-01]` 编号（未手写时自动分配），`featctl bundle` 自动扫描变更测试文件中的 `INV-XX` 覆盖情况并输出到 PR 决策视图。
-- **环境感知验证与局部 L2 路由**：支持 `l1_requires_env` / `l2_requires_env` / `l3_requires_env`，本地缺云端凭证时标记 `skipped_env` 而 CI（`CI=true`）严格失败；配置 `[verification.scoped_test_map]` 后可用 `featctl bundle --scoped` 快速迭代（Tier 3 发布前仍强制要求全量 L2）。
-- **零摩擦脚手架与透明诊断**：`featctl bundle --explain` 清晰解释风险分级来源，`outcome.md` 解析兼容带序号标题（如 `## 1. Outcome`）。
-- **仓库级知识复利闭环**：`featctl learn` 自动拦截疑似密钥并去重写入 `.featctl/memory.md`，下次开启新 Feature 自动提示避坑。
-
-## 运行测试
-
-零依赖直接运行完整单元测试套件：
+## Agent 使用的命令
 
 ```bash
-python3 -m unittest discover -s tests -v
+featctl new EXPORT-7 --tier 2        # 在 Feature 分支执行，或加 --worktree 并进入返回的工作树
+# 完成 outcome.md，获得人明确确认后才记录审批
+featctl preview EXPORT-7 --stage design --approve
+# 实现、验证并提交。远端发布前推送已验证分支
+featctl bundle EXPORT-7 --explain --summary "接收端接受一次，Reload 等待 CI。"
+featctl ship EXPORT-7 --dry-run
+featctl ship EXPORT-7
+featctl learn EXPORT-7 --note "按接收端接受次数验收，区分发送尝试次数。"
 ```
 
-## 许可证
+- `preview --stage live` 可以执行 smoke check。新设计审批不能由 Live Approval 代替。
+- 开发时可以用 `bundle --scoped`。脏工作区的结果只供调试，`--committed-only` 也一样。最终提交后，在干净的工作区重新 bundle。命令成功后仍要看 `ready_to_ship` 和 `blockers`。
+- `ship` 复查本地输入和附件。实际远端发布还会核对已推送的分支和目标。Draft 可以触发 CI，关键场景待验证时不能宣称验收完成。
+- 从 v0.4 升级可沿用 TOML 和在途审批，旧 bundle 需要重新生成。旧审批标注为 legacy，下一次设计确认时升级。
 
-MIT License，详见 [LICENSE](LICENSE)。
+详见[验证方法指南](featctl/skill/references/verification.md)与[交付规则](docs/TECH-DESIGN.zh-CN.md)。本地运行 `python3 -m unittest discover -s tests -v`，其他开发检查见 [Contributing](CONTRIBUTING.md)。
+
+[MIT License](LICENSE)

@@ -53,6 +53,9 @@ class TestCliEndToEnd(unittest.TestCase):
             self.assertTrue((root / ".codex/prompts/featctl/SKILL.md").exists())
             self.assertTrue((root / ".codex/prompts/featctl/roles/checker.md").exists())
 
+            self.assertTrue((root / ".codex/prompts/featctl/references/verification.md").exists())
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "configure featctl")
             _git(root, "checkout", "-b", "feat/101")
             (root / "src").mkdir()
             (root / "src/banner.py").write_text("BANNER = 'hello'\n", encoding="utf-8")
@@ -87,6 +90,8 @@ class TestCliEndToEnd(unittest.TestCase):
             )
             (root / ".featctl.toml").write_text(cfg, encoding="utf-8")
 
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "configure featctl")
             _git(root, "checkout", "-b", "feat/ledger")
             (root / "src/ledger").mkdir(parents=True)
             (root / "src/ledger/post.py").write_text("def post(): return 1\n", encoding="utf-8")
@@ -109,9 +114,6 @@ class TestCliEndToEnd(unittest.TestCase):
             self.assertIn("Cannot ship", err)
 
             # Design Approval alone (no extra checker-approve needed) -> ready_to_ship = True
-            (root / ".featctl/FEAT-300/design-mock.html").write_text("<h1>Ledger Mock</h1>", encoding="utf-8")
-            (root / ".featctl/FEAT-300/artifacts").mkdir(parents=True, exist_ok=True)
-            (root / ".featctl/FEAT-300/artifacts/ledger.png").write_bytes(b"\x89PNG\r\n\x1a\n")
             _run_cli(root, ["preview", "FEAT-300", "--stage", "design", "--approve", "--approver", "human:devin"])
             code, out, err = _run_cli(root, ["bundle", "FEAT-300"])
             self.assertEqual(code, 0, err)
@@ -141,6 +143,8 @@ class TestCliEndToEnd(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("distinct from Product Builder", err)
 
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "configure featctl")
             # Shipping directly from base branch 'main' must be rejected
             code, _, err = _run_cli(root, ["bundle", "FEAT-400"])
             self.assertEqual(code, 0, err)

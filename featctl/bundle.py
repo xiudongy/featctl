@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -80,8 +81,6 @@ def evaluate_ship_gates(
     risk_tier: RiskTier,
     preview_state: dict[str, Any],
     verification: dict[str, Any],
-    checker_review: dict[str, Any],
-    builder_actor: str,
 ) -> list[str]:
     """Return a minimal list of blocking reasons preventing shipment under the active risk tier."""
     blockers: list[str] = []
@@ -95,13 +94,20 @@ def evaluate_ship_gates(
         if verification.get(layer_key, {}).get("status") == "fail":
             blockers.append(f"Verification layer failed: {layer_key}")
 
+    if verification.get("input_changes"):
+        blockers.append("Verification inputs changed or dirty: " + ", ".join(verification["input_changes"]))
+
     smoke = preview_state.get("smoke_check")
     if isinstance(smoke, dict) and smoke.get("status") == "fail":
         blockers.append("Live Preview smoke check failed (`featctl preview <id>`).")
 
     # Single human approval gate: Design Approval (pre-code alignment)
-    design = preview_state.get("design") if isinstance(preview_state.get("design"), dict) else {}
-    design_approved = bool(design.get("approved_at") or preview_state.get("human_approved_at"))
+    design = preview_state.get("design") or {}
+    design_approved = bool(design.get("approved_outcome_sha256") and design.get("approved_at"))
+    if preview_state.get("legacy_approval"):
+        design_approved = True
+    if design.get("design_drift"):
+        blockers.append("Approved design changed. Restore the approved inputs or confirm the revised design.")
     if (risk_tier in ("tier_2", "tier_3") or bool(design)) and not design_approved:
         blockers.append(
             "Requires human Design Alignment approval (`featctl preview <id> --stage design --approve`)."
@@ -136,13 +142,6 @@ def build_evidence_bundle(
     settings: Settings,
     risk_explanation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    blockers = evaluate_ship_gates(
-        risk_tier=risk_tier,
-        preview_state=preview_state,
-        verification=verification,
-        checker_review=checker_review,
-        builder_actor=builder_actor,
-    )
     flag_name = outcome.feature_flag or "none"
     rollback_cmd = (
         f"flags set {flag_name} off" if outcome.feature_flag else "Revert pull request commit"
@@ -153,11 +152,17 @@ def build_evidence_bundle(
         "approved_by": preview_state.get("approved_by", ""),
         "smoke_check": preview_state.get("smoke_check", {"status": "skipped"}),
     }
-    if isinstance(preview_state.get("design"), dict) and preview_state["design"]:
-        preview_payload["design"] = preview_state["design"]
+    design = preview_state.get("design") or {}
+    if design:
+        preview_payload["design"] = design
+    legacy_live = preview_state.get("human_approved_at") and not preview_state.get("live_only")
+    if not design.get("outcome_sha256") and (design.get("approved_at") or legacy_live):
+        preview_payload["legacy_approval"] = True
 
+    blockers = evaluate_ship_gates(risk_tier, preview_payload, verification)
     bundle: dict[str, Any] = {
-        "schema_version": 4,
+        "schema_version": 5,
+        "verification_plan": list(outcome.verification),
         "generated_at": utc_now_iso(),
         "feature_id": outcome.feature_id,
         "title": outcome.title,
@@ -186,6 +191,24 @@ def build_evidence_bundle(
     return bundle
 
 
+def _cases(verification: dict[str, Any]) -> Iterator[dict[str, str]]:
+    for layer in verification.values():
+        if isinstance(layer, dict):
+            yield from layer.get("checks", [])
+
+
+def referenced_artifacts(verification: dict[str, Any]) -> Iterator[tuple[str, str]]:
+    for item in verification.get("visual_evidence", {}).get("items", []):
+        yield item["path"], item["sha256"]
+    for row in _cases(verification):
+        if row.get("artifact"):
+            yield row["artifact"], row["sha256"]
+
+
+def _cell(value: str) -> str:
+    return " ".join(value.splitlines()).replace("|", "&#124;").replace("<", "&lt;")
+
+
 def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> str:
     """Render a deterministic one-page Pull Request Decision View (no raw untrusted logs)."""
     lines: list[str] = [
@@ -197,6 +220,8 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
     ]
     preview = bundle.get("preview", {})
     design = preview.get("design") if isinstance(preview.get("design"), dict) else {}
+    if preview.get("legacy_approval"):
+        lines.append("- **Legacy approval** (v0.4, no frozen outcome)")
     if design:
         design_status = (
             f"approved by `{design.get('approved_by', '')}` at `{design['approved_at']}` "
@@ -205,12 +230,15 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
             else f"pending human approval (rev {design.get('revision', 1)})"
         )
         drift_tag = ", drift=`true`" if design.get("design_drift") else ""
-        mock_ref = design.get("mock_path") or design.get("url") or "design-mock.html"
+        mock_ref = design.get("mock_path") or "outcome.md"
         lines.append(f"- **Design Alignment**: `{mock_ref}` ({design_status}{drift_tag})")
     if preview.get("url"):
         smoke = preview.get("smoke_check", {})
         smoke_tag = f" (smoke=`{smoke.get('status')}`)" if smoke.get("status") not in (None, "skipped") else ""
         lines.append(f"- **Live Preview**: {preview['url']}{smoke_tag}")
+
+    if bundle.get("agent_summary"):
+        lines.extend(["", "### Agent assessment", bundle["agent_summary"]])
 
     if design.get("decisions"):
         lines.extend(["", "### Design Decisions"])
@@ -225,10 +253,31 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
     for item in bundle.get("invariants", []):
         lines.append(f"- {item}")
 
+    if bundle.get("non_goals"):
+        lines.extend(["", "### Non-Goals"])
+        lines.extend(f"- {item}" for item in bundle["non_goals"])
+
+    if bundle.get("verification_plan"):
+        lines.extend(["", "### Verification Plan"])
+        lines.extend(f"- {item}" for item in bundle["verification_plan"])
+
     ver = bundle.get("verification", {})
+    rows = sorted(_cases(ver), key=lambda item: item["inv"])
+    if rows:
+        lines.extend([
+            "", "### Runner observations", "", "| INV | Case | Status | Observed | Local artifact |",
+            "| --- | --- | --- | --- | --- |",
+        ])
+        for row in rows:
+            case = " ".join(filter(None, (row["case"], row.get("state"))))
+            fields = [row["inv"], case, row["status"], row.get("observed", ""), row.get("artifact", "")]
+            lines.append("| " + " | ".join(_cell(value) for value in fields) + " |")
+    else:
+        lines.extend(["", "No case results reported. Command status alone does not establish acceptance."])
+
     visual = ver.get("visual_evidence", {})
     if visual.get("items") or visual.get("status") == "missing":
-        lines.extend(["", f"### Visual Evidence (`{visual.get('status', 'unknown')}`)"])
+        lines.extend(["", "### Visual Evidence · local files", "", "File presence only. See case observations for assertions."])
         if visual.get("items"):
             lines.extend(["", "| Artifact | Kind | Size | SHA-256 |", "| :--- | :--- | :--- | :--- |"])
             for item in visual["items"]:
@@ -243,9 +292,9 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
         lines.extend(
             [
                 "",
-                f"### Invariant Coverage Matrix ({matrix.get('covered', 0)}/{matrix.get('total', 0)})",
+                f"### Invariant Coverage Matrix · references only ({matrix.get('covered', 0)}/{matrix.get('total', 0)})",
                 "",
-                "| ID | Covered | Evidence Files |",
+                "| ID | Referenced | Changed test files (source references only) |",
                 "| :--- | :--- | :--- |",
             ]
         )
@@ -283,8 +332,8 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
             extra_parts.append(f"{info['duration_ms']}ms")
         elif info.get("protected_invariants_touched"):
             extra_parts.append(f"touched={','.join(info['protected_invariants_touched'][:3])}")
-        elif "independent_checker_verified" in info:
-            extra_parts.append(f"independent_checker={info['independent_checker_verified']}")
+        elif "distinct_checker_actor" in info:
+            extra_parts.append(f"distinct_checker_actor={info['distinct_checker_actor']}")
         lines.append(f"| {label} | `{status}` | {', '.join(extra_parts)} |")
 
     rollout = bundle.get("rollout_and_monitor", {})

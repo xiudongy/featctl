@@ -67,11 +67,19 @@ def git_changed_files(
             ("diff", "--name-only"),
             ("ls-files", "--others", "--exclude-standard"),
         ):
-            try:
-                changed |= _clean_rel_paths(run_git(root, *git_args))
-            except FeatctlError:
-                pass
+            changed |= _clean_rel_paths(run_git(root, *git_args))
     return sorted(changed)
+
+
+def verify_remote(root: Path, branch: str, base: str, head: str, merge_base: str) -> None:
+    """Check actual remote refs, not potentially stale tracking branches."""
+    refs = run_git(root, "ls-remote", "--heads", "origin", f"refs/heads/{branch}", f"refs/heads/{base}")
+    remote = {name: sha for sha, name in (line.split() for line in refs.splitlines())}
+    if remote.get(f"refs/heads/{branch}") != head:
+        raise FeatctlError(f"Push the verified commit to origin/{branch} before publishing.")
+    target = remote.get(f"refs/heads/{base}")
+    if not target or run_git(root, "merge-base", target, head) != merge_base:
+        raise FeatctlError(f"Target origin/{base} changed. Fetch and re-run bundle.")
 
 
 def git_create_worktree(
@@ -156,10 +164,12 @@ class GitHubAdapter:
         self, *, branch: str, base: str, title: str, body: str
     ) -> dict[str, Any]:
         existing = self._gh(
-            "pr", "list", "--head", branch, "--base", base, "--json", "number,url", "--limit", "1"
+            "pr", "list", "--head", branch, "--base", base, "--json", "number,url,isDraft,headRefOid", "--limit", "1"
         )
         items = json.loads(existing) if existing else []
         if items:
+            if not items[0]["isDraft"] or items[0]["headRefOid"] != git_head_sha(self.root):
+                raise FeatctlError("Existing PR must be a draft at the verified commit.")
             pr_num = str(items[0]["number"])
             self._gh("pr", "edit", pr_num, "--title", title, "--body", body)
             return {"action": "updated", "number": items[0]["number"], "url": items[0]["url"]}

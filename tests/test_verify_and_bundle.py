@@ -107,7 +107,7 @@ class TestVerifyAndBundle(unittest.TestCase):
             "l1_static_and_contracts": {"status": "pass", "duration_ms": 120},
             "l2_invariants_property_tests": {"status": "pass", "duration_ms": 250},
             "l3_e2e_and_mutation": {"status": "pass", "mutation_kill_rate": 0.92},
-            "l4_ci_tamper_check": {"status": "pass", "independent_checker_verified": True},
+            "l4_ci_tamper_check": {"status": "pass", "distinct_checker_actor": True},
         }
         bundle = build_evidence_bundle(
             outcome=outcome,

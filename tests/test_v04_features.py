@@ -49,6 +49,8 @@ class TestV04Features(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertTrue((root / ".claude/commands/featctl/roles/designer.md").exists())
 
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "configure featctl")
             _git(root, "checkout", "-b", "feat/ui-redesign")
             _run_cli(root, ["new", "FEAT-UI", "--tier", "2", "--title", "UI Redesign"])
 
@@ -123,11 +125,11 @@ class TestV04Features(unittest.TestCase):
             self.assertIn("artifacts/01-desktop.png", body)
             self.assertIn("artifacts/02-flow.webm", body)
 
-            # Post-approval mock edit surfaces design_drift=True informatively without artificial blocker
+            # Changing the approved design invalidates that approval.
             mock_path.write_text("<html><body><h1>v3 tweaked</h1></body></html>", encoding="utf-8")
             code, out, err = _run_cli(root, ["bundle", "FEAT-UI"])
             self.assertEqual(code, 0, err)
-            self.assertTrue(json.loads(out)["ready_to_ship"])
+            self.assertFalse(json.loads(out)["ready_to_ship"])
             saved = json.loads((root / ".featctl/FEAT-UI/evidence-bundle.json").read_text(encoding="utf-8"))
             self.assertTrue(saved["preview"]["design"]["design_drift"])
 
@@ -136,6 +138,8 @@ class TestV04Features(unittest.TestCase):
             root = Path(tmp)
             self._init_repo(root)
             _run_cli(root, ["init", "--forge", "local"])
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "configure featctl")
             _git(root, "checkout", "-b", "feat/css-tweak")
             _run_cli(root, ["new", "FEAT-CSS", "--tier", "1", "--title", "CSS Tweak"])
 
@@ -166,6 +170,7 @@ class TestV04Features(unittest.TestCase):
                 'require_visual_evidence = "auto"', 'require_visual_evidence = "off"'
             )
             (root / ".featctl.toml").write_text(cfg, encoding="utf-8")
+            _git(root, "commit", "-am", "disable visual evidence")
             code, out, err = _run_cli(root, ["bundle", "FEAT-CSS"])
             self.assertEqual(code, 0, err)
             self.assertTrue(json.loads(out)["ready_to_ship"])

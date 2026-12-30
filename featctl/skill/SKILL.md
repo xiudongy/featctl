@@ -1,37 +1,17 @@
 ---
 name: featctl
-description: Design-First & Visual-Evidence Feature Delivery Harness for coding agents.
+description: Deliver a feature from an observable outcome and verification plan through implementation, repository tests and a Draft PR.
 ---
 
 # /featctl <feature-id>
 
-Run every command from the primary repository checkout (or an isolated `.featctl/worktrees/<id>` worktree).
+**Define success. Design verification. Build autonomously. Ship with evidence.**
 
-## Responsibility Boundary (Code vs. Skill)
+You own the work. The role files are instructions for you. They do not start other agents. The CLI records facts, runs configured commands and publishes drafts. You decide whether the evidence supports the claims.
 
-| Layer | Owns | Does NOT Own |
-| :--- | :--- | :--- |
-| **`featctl` CLI (Python Code)** | Deterministic state (`outcome.md`, `preview.json`, `evidence-bundle.json`), risk classification, running repo test commands, scanning `.featctl/<id>/artifacts/` for screenshots/videos, minimal ship gates, privacy scan, Draft PR rendering. | Conversational design interviews, generating Mock HTML, driving browsers, or enforcing extra manual approvals beyond Design Approval. |
-| **`/featctl` Skill (Agent Behavior)** | Authoring standalone interactive `design-mock.html`, running the **Grill-Me Design Loop** in natural language, writing production code & `[INV-XX]` tests, and capturing real screenshots/videos via `Playwright` + `chrome-devtools-mcp`. | Inventing unverified claims or self-approving design without explicit human confirmation. |
+1. **Define success.** Work at the repository root. Inspect existing changes. Use `featctl new <id>` on a feature branch, or add `--worktree` for isolation and switch to the returned worktree. Resume an existing feature in its own checkout. Read relevant learnings and [designer](roles/designer.md). Find the nearest implementation, tests and CI job. Write the user-visible outcome and boundaries in `.featctl/<id>/outcome.md`.
+2. **Design verification before production code.** Describe a plausible wrong implementation and the observable fact that would expose it. Reuse existing tests where sufficient. Consult the [verification guide](references/verification.md) as needed. Show the human the outcome, material trade-offs, verification plan and limitations together. Record explicit approval once for that version.
+3. **Build autonomously.** Follow [builder](roles/builder.md). Keep fixes and stronger tests within the approved intent. Read [checker](roles/checker.md) when a high-risk change, weakened protection, scope drift or questionable oracle warrants a second look.
+4. **Ship with evidence.** Run `featctl bundle <id> --explain` on the final commit, optionally adding `--summary "<observations, report links and gaps>"`. Inspect the bundle and `featctl ship <id> --dry-run`. Publish with `featctl ship <id>` only within the user's authorization. Keep the PR a draft. Follow pending checks on the same commit and update the assessment.
 
-## 5-Step Loop
-
-1. **Scaffold & Isolate (`featctl new`)**:
-   Start with `featctl new <id> --tier <1|2|3> --flag <FLAG_NAME> --worktree` (omit `--flag` if not needed). Fill `.featctl/<id>/outcome.md` with concrete Outcomes, `[INV-XX]` Invariants, and Non-Goals, and honor surfaced `.featctl/memory.md` learnings.
-
-2. **Design Alignment Loop (`roles/designer.md` — Sole Human Approval Gate)**:
-   Load `roles/designer.md` before writing production code.
-   - Generate a standalone, clickable `.featctl/<id>/design-mock.html` (with state toggles: Normal / Empty / Loading / Error).
-   - Run the **Grill-Me Loop** in natural language: ask 1–3 concrete option branches with a clear recommendation per round, update `design-mock.html` and `outcome.md` after each answer, and snapshot each round with `featctl preview <id> --stage design --note "<decision>"`.
-   - **Human never types CLI flags**: only after the human explicitly approves in natural language (e.g., "可以了 / 就按这个做 / Approve"), run `featctl preview <id> --stage design --approve --approver human:<name>`.
-
-3. **Build (`roles/builder.md`)**:
-   Load `roles/builder.md` to implement the approved design in clean, reversible code and tag repository-native tests with `[INV-XX]` IDs.
-
-4. **Verify & Collect Visual Evidence (`Playwright` + `chrome-devtools-mcp` → `featctl bundle`)**:
-   - Run browser verification inside Claude Code / Codex / agy combining **`Playwright`** (repeatable E2E user flows + `.webm` video or key-step screenshots) and **`chrome-devtools-mcp`** (live Console/Network/DOM inspection + screenshots).
-   - Save screenshots (`.png`/`.jpg`/`.webp`) or videos (`.webm`/`.mp4`) into `.featctl/<id>/artifacts/`.
-   - Run `featctl bundle <id> --explain` (add `--scoped` for fast inner-loop L2 on Tier 1/2) to verify tests, build the Invariant Coverage Matrix, hash visual artifacts, and emit `.featctl/<id>/evidence-bundle.json`.
-
-5. **Ship & Learn (`featctl ship` / `featctl learn`)**:
-   Run `featctl ship <id> --dry-run` then `featctl ship <id>` to publish the Draft PR Decision View (never auto-merge). No extra manual CLI approval is required — the human reviews the visual and test evidence directly on the PR. Record durable repo gotchas with `featctl learn <id> --note "..."`.
+A draft can trigger CI. Never call acceptance complete while a critical scenario is failed, skipped, pending or unobserved. Report the remaining gap and the next concrete action. Never auto-merge.
