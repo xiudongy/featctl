@@ -122,7 +122,22 @@ class TestVerifyAndBundle(unittest.TestCase):
             },
             changed_files=["migrations/001.sql", "src/webhooks/worker.py"],
             verification=verification,
-            checker_review={"actor": "checker:independent", "verdict": "approve"},
+            checker_review={
+                "actor": "checker:independent",
+                "mode": "independent_session",
+                "verdict": "approve",
+                "commit_sha": "a" * 40,
+                "summary": "Verified idempotency under duplicate delivery.",
+                "checks_run": [
+                    {
+                        "inv": "INV-01",
+                        "case": "duplicate_delivery",
+                        "status": "pass",
+                        "observed": "1 persisted delivery",
+                    }
+                ],
+                "findings": [],
+            },
             builder_actor="builder:devin",
             settings=Settings(),
         )
@@ -131,6 +146,8 @@ class TestVerifyAndBundle(unittest.TestCase):
         self.assertIn("## FEAT-99: Idempotent Webhooks", md)
         self.assertIn("`tier_2`", md)
         self.assertIn("mutation_kill_rate=0.92", md)
+        self.assertIn("### Independent Checker Review", md)
+        self.assertIn("duplicate_delivery", md)
         self.assertIn("flags set wh_retry off", md)
 
 

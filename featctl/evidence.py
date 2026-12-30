@@ -53,6 +53,7 @@ def snapshot(root: Path, fdir: Path, base: str, mock_path: str) -> dict[str, Any
         ),
         "config_sha256": digest(root / ".featctl.toml"),
         "preview_sha256": digest(fdir / "preview.json"),
+        "checker_review_sha256": digest(fdir / "checker-review.json"),
         **design_inputs(root, fdir, mock_path),
     }
 

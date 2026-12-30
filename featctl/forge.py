@@ -71,15 +71,34 @@ def git_changed_files(
     return sorted(changed)
 
 
+def normalize_remote_ref(ref: str) -> str:
+    """Strip common remote/ref prefixes so origin/main and refs/heads/main map cleanly to main."""
+    cleaned = ref.strip()
+    if cleaned.startswith("refs/heads/"):
+        cleaned = cleaned.removeprefix("refs/heads/")
+    elif cleaned.startswith("origin/"):
+        cleaned = cleaned.removeprefix("origin/")
+    return cleaned
+
+
 def verify_remote(root: Path, branch: str, base: str, head: str, merge_base: str) -> None:
     """Check actual remote refs, not potentially stale tracking branches."""
-    refs = run_git(root, "ls-remote", "--heads", "origin", f"refs/heads/{branch}", f"refs/heads/{base}")
+    remote_branch = normalize_remote_ref(branch)
+    remote_base = normalize_remote_ref(base)
+    refs = run_git(
+        root,
+        "ls-remote",
+        "--heads",
+        "origin",
+        f"refs/heads/{remote_branch}",
+        f"refs/heads/{remote_base}",
+    )
     remote = {name: sha for sha, name in (line.split() for line in refs.splitlines())}
-    if remote.get(f"refs/heads/{branch}") != head:
-        raise FeatctlError(f"Push the verified commit to origin/{branch} before publishing.")
-    target = remote.get(f"refs/heads/{base}")
+    if remote.get(f"refs/heads/{remote_branch}") != head:
+        raise FeatctlError(f"Push the verified commit to origin/{remote_branch} before publishing.")
+    target = remote.get(f"refs/heads/{remote_base}")
     if not target or run_git(root, "merge-base", target, head) != merge_base:
-        raise FeatctlError(f"Target origin/{base} changed. Fetch and re-run bundle.")
+        raise FeatctlError(f"Target origin/{remote_base} changed. Fetch and re-run bundle.")
 
 
 def git_create_worktree(
@@ -103,6 +122,18 @@ def git_create_worktree(
         run_git(root, "worktree", "add", str(worktree_path), branch_name)
     else:
         run_git(root, "worktree", "add", "-b", branch_name, str(worktree_path), base_ref)
+    return worktree_path
+
+
+def git_create_detached_worktree(
+    root: Path,
+    *,
+    commit_sha: str,
+    worktree_path: Path,
+) -> Path:
+    """Create a temporary detached git worktree pinned to commit_sha."""
+    worktree_path.parent.mkdir(parents=True, exist_ok=True)
+    run_git(root, "worktree", "add", "--detach", str(worktree_path), commit_sha)
     return worktree_path
 
 
@@ -163,8 +194,18 @@ class GitHubAdapter:
     def upsert_draft_pull_request(
         self, *, branch: str, base: str, title: str, body: str
     ) -> dict[str, Any]:
+        target_base = normalize_remote_ref(base)
         existing = self._gh(
-            "pr", "list", "--head", branch, "--base", base, "--json", "number,url,isDraft,headRefOid", "--limit", "1"
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--base",
+            target_base,
+            "--json",
+            "number,url,isDraft,headRefOid",
+            "--limit",
+            "1",
         )
         items = json.loads(existing) if existing else []
         if items:
@@ -174,7 +215,19 @@ class GitHubAdapter:
             self._gh("pr", "edit", pr_num, "--title", title, "--body", body)
             return {"action": "updated", "number": items[0]["number"], "url": items[0]["url"]}
 
-        url = self._gh("pr", "create", "--draft", "--base", base, "--head", branch, "--title", title, "--body", body)
+        url = self._gh(
+            "pr",
+            "create",
+            "--draft",
+            "--base",
+            target_base,
+            "--head",
+            branch,
+            "--title",
+            title,
+            "--body",
+            body,
+        )
         return {"action": "created", "url": url}
 
 
@@ -208,8 +261,9 @@ class GitLabAdapter:
     def upsert_draft_pull_request(
         self, *, branch: str, base: str, title: str, body: str
     ) -> dict[str, Any]:
+        target_base = normalize_remote_ref(base)
         out = self._glab(
-            "mr", "create", "--draft", "--source-branch", branch, "--target-branch", base,
+            "mr", "create", "--draft", "--source-branch", branch, "--target-branch", target_base,
             "--title", title, "--description", body,
         )
         return {"action": "created", "url": out}

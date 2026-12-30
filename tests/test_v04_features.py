@@ -106,7 +106,28 @@ class TestV04Features(unittest.TestCase):
             (art_dir / "01-desktop.png").write_bytes(b"\x89PNG\r\n\x1a\nfake-png")
             (art_dir / "02-flow.webm").write_bytes(b"\x1aE\xdf\xa3fake-webm")
 
-            # Bundle passes with ONLY Design Approval + visual evidence (no live-approve or checker-approve needed)
+            # Tier 2 requires Independent Checker approval (no second human signature needed)
+            code, pack_out, err = _run_cli(root, ["check", "FEAT-UI", "--pack"])
+            self.assertEqual(code, 0, err)
+            pack_sha = json.loads(pack_out)["pack_sha256"]
+            code, _, err = _run_cli(
+                root,
+                [
+                    "check",
+                    "FEAT-UI",
+                    "--verdict",
+                    "approve",
+                    "--actor",
+                    "checker:independent",
+                    "--pack-sha",
+                    pack_sha,
+                    "--check",
+                    json.dumps({"inv": "INV-01", "case": "drawer_layout_check", "status": "pass", "observed": "420px drawer verified"}),
+                ],
+            )
+            self.assertEqual(code, 0, err)
+
+            # Bundle passes with Design Approval + visual evidence + Independent Checker approval
             code, out, err = _run_cli(root, ["bundle", "FEAT-UI"])
             self.assertEqual(code, 0, err)
             b = json.loads(out)
@@ -115,13 +136,14 @@ class TestV04Features(unittest.TestCase):
             self.assertEqual(b["visual_evidence"]["screenshots"], 1)
             self.assertEqual(b["visual_evidence"]["videos"], 1)
 
-            # Ship dry-run renders Design Alignment, Design Decisions, and Visual Evidence
+            # Ship dry-run renders Design Alignment, Design Decisions, Visual Evidence, and Checker Review
             code, out, err = _run_cli(root, ["ship", "FEAT-UI", "--dry-run"])
             self.assertEqual(code, 0, err)
             body = json.loads(out)["body"]
             self.assertIn("Design Alignment", body)
             self.assertIn("v2: replaced modal with right drawer", body)
             self.assertIn("Visual Evidence", body)
+            self.assertIn("Independent Checker Review", body)
             self.assertIn("artifacts/01-desktop.png", body)
             self.assertIn("artifacts/02-flow.webm", body)
 
