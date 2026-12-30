@@ -21,10 +21,10 @@ def utc_now_iso() -> str:
 
 
 def safe_read_json(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
     if path.is_symlink():
         raise FeatctlError(f"Refusing to read symlinked state file: {path}")
+    if not path.exists():
+        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
