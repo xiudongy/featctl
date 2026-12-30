@@ -2,9 +2,9 @@
 
 [中文](README.zh-CN.md) · [Technical design](docs/TECH-DESIGN.md) · [v0.5 design rationale (中文)](docs/featctl-v0.5.zh-CN.md)
 
-**Define success. Design verification. Build autonomously. Ship with evidence.**
+**Define success. Design verification. Build cleanly. Audit independently. Ship with evidence.**
 
-featctl pairs a six-command Python CLI with a Skill for Claude Code, Codex and Antigravity. The Skill tells the agent how to identify the most consequential failure and design a check before coding. The CLI runs repository commands and ties the evidence to the commit. Humans approve the intended behavior in natural language. Publishing creates a draft and never merges it.
+featctl pairs a seven-command Python CLI with a Skill for Claude Code, Codex and Antigravity. The Skill separates Designer, Builder, and Independent Checker: the Builder implements and tests against a pre-agreed verification plan, while an independent Checker audits the committed diff without seeing the Builder's rationale. Humans approve the intended behavior in natural language. Publishing creates a draft and never merges it.
 
 ## Start
 
@@ -38,13 +38,19 @@ Ask the agent to use `/featctl EXPORT-7` with the intended outcome. It writes a 
 featctl new EXPORT-7 --tier 2        # from a feature branch, or use --worktree and enter it
 # Complete outcome.md and obtain explicit human confirmation before recording approval.
 featctl preview EXPORT-7 --stage design --approve
-# Implement, test and commit. Push the verified branch before remote publication.
+# Implement, test and commit on a clean worktree.
+featctl check EXPORT-7               # run [checker].command in a detached worktree at HEAD
+# Or without [checker].command: emit a Builder-rationale-free pack for a fresh Checker session:
+# featctl check EXPORT-7 --pack
+# featctl check EXPORT-7 --result-file verdict.json --pack-sha <sha>
+# Push the verified branch before remote publication.
 featctl bundle EXPORT-7 --explain --summary "Receiver accepted once. Reload pending CI."
 featctl ship EXPORT-7 --dry-run
 featctl ship EXPORT-7
 featctl learn EXPORT-7 --note "Use receiver acceptance counts, not send attempts."
 ```
 
+- `check` enforces Builder/Checker separation: it builds a deterministic, Builder-rationale-free review pack (`checker-pack.json`, `checker-diff.patch`, `checker-prompt.md`), optionally executes `[checker].command` in a temporary read-only detached git worktree at `HEAD`, and binds the structured verdict (`approve` or `request_changes`, executed `checks_run`, and `findings`) to the exact commit and approved inputs. Tier 2/3 changes and edits to `protected_invariant_paths` require independent Checker approval; `request_changes` blocks all tiers until fixed and re-checked on a new commit.
 - `preview --stage live` can run a configured smoke check. Live approval cannot replace a new design approval.
 - `bundle --scoped` supports fast iteration. Dirty runs are diagnostic only, including with `--committed-only`. Bundle again from a clean final commit. Inspect `ready_to_ship` and `blockers` even if the command succeeds.
 - `ship` checks the local inputs and attachments again. Actual remote publication also checks the pushed branch and target. A draft can start CI. It does not certify business acceptance.

@@ -21,10 +21,10 @@ def utc_now_iso() -> str:
 
 
 def safe_read_json(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
     if path.is_symlink():
         raise FeatctlError(f"Refusing to read symlinked state file: {path}")
+    if not path.exists():
+        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
@@ -81,9 +81,14 @@ def evaluate_ship_gates(
     risk_tier: RiskTier,
     preview_state: dict[str, Any],
     verification: dict[str, Any],
+    *,
+    checker_review: dict[str, Any] | None = None,
+    builder_actor: str = "",
+    settings: Settings | None = None,
 ) -> list[str]:
     """Return a minimal list of blocking reasons preventing shipment under the active risk tier."""
     blockers: list[str] = []
+    cfg = (settings or Settings()).checker
 
     for layer_key in (
         "l1_static_and_contracts",
@@ -124,6 +129,81 @@ def evaluate_ship_gates(
         elif l2_info.get("scoped"):
             blockers.append("tier_3 requires full (non-scoped) L2 verification before shipping.")
 
+    # Independent Checker gate (Builder/Checker separation)
+    review = checker_review if isinstance(checker_review, dict) else {}
+    verdict = str(review.get("verdict", "")).strip().lower()
+    l4_info = verification.get("l4_ci_tamper_check", {})
+    touched_protected = bool(l4_info.get("protected_invariants_touched")) if isinstance(l4_info, dict) else False
+    checker_required = (risk_tier in cfg.require_on_tiers) or (
+        cfg.require_on_protected_invariants and touched_protected
+    )
+
+    if verdict == "request_changes":
+        blockers.append(
+            "Independent Checker requested changes; fix findings and re-run `featctl check <id>`."
+        )
+    elif verdict == "stale":
+        if str(review.get("previous_verdict", "")).strip().lower() == "request_changes":
+            blockers.append(
+                "Previous Independent Checker review requested changes and is now stale; "
+                "re-run `featctl check <id>` on the new commit."
+            )
+        elif checker_required:
+            blockers.append(
+                "Independent Checker review is stale for the current commit/inputs; "
+                "re-run `featctl check <id>`."
+            )
+    elif verdict == "approve":
+        actor = str(review.get("actor", "")).strip()
+        mode = str(review.get("mode", "")).strip()
+        checks_run = review.get("checks_run", [])
+        findings = review.get("findings", [])
+
+        if not actor or (builder_actor and actor == builder_actor) or actor.lower().startswith("builder:"):
+            blockers.append("Independent Checker actor must be distinct from Builder.")
+
+        if isinstance(findings, list) and any(
+            isinstance(item, dict) and str(item.get("severity", "")).upper() in ("P0", "P1")
+            for item in findings
+        ):
+            blockers.append("Independent Checker approval cannot proceed while open P0/P1 findings exist.")
+
+        if isinstance(checks_run, list) and any(
+            isinstance(item, dict) and str(item.get("status", "")).lower() == "fail"
+            for item in checks_run
+        ):
+            blockers.append("Independent Checker approval contains failed adversarial check(s).")
+
+        if checker_required:
+            if mode == "legacy_cli":
+                blockers.append(
+                    "Legacy `bundle --checker-approve` cannot satisfy Independent Checker gates; "
+                    "run `featctl check <id>` instead."
+                )
+            elif cfg.require_isolated_command and mode != "isolated_command":
+                blockers.append(
+                    "Checker policy requires isolated_command mode (`featctl check <id>` with [checker].command)."
+                )
+            elif cfg.require_checks:
+                has_pass = isinstance(checks_run, list) and any(
+                    isinstance(item, dict)
+                    and str(item.get("status", "")).lower() == "pass"
+                    and bool(str(item.get("case", "")).strip())
+                    for item in checks_run
+                )
+                if not has_pass:
+                    blockers.append(
+                        "Independent Checker approval requires at least one passing adversarial check "
+                        "(`featctl check <id>`)."
+                    )
+    elif checker_required:
+        reason = (
+            "protected invariant changes require"
+            if (touched_protected and risk_tier not in cfg.require_on_tiers)
+            else f"{risk_tier} requires"
+        )
+        blockers.append(f"Requires Independent Checker approval ({reason} `featctl check <id>`).")
+
     return blockers
 
 
@@ -159,7 +239,14 @@ def build_evidence_bundle(
     if not design.get("outcome_sha256") and (design.get("approved_at") or legacy_live):
         preview_payload["legacy_approval"] = True
 
-    blockers = evaluate_ship_gates(risk_tier, preview_payload, verification)
+    blockers = evaluate_ship_gates(
+        risk_tier,
+        preview_payload,
+        verification,
+        checker_review=checker_review,
+        builder_actor=builder_actor,
+        settings=settings,
+    )
     bundle: dict[str, Any] = {
         "schema_version": 5,
         "verification_plan": list(outcome.verification),
@@ -197,12 +284,21 @@ def _cases(verification: dict[str, Any]) -> Iterator[dict[str, str]]:
             yield from layer.get("checks", [])
 
 
-def referenced_artifacts(verification: dict[str, Any]) -> Iterator[tuple[str, str]]:
+def referenced_artifacts(
+    verification: dict[str, Any],
+    checker_review: dict[str, Any] | None = None,
+) -> Iterator[tuple[str, str]]:
     for item in verification.get("visual_evidence", {}).get("items", []):
         yield item["path"], item["sha256"]
     for row in _cases(verification):
         if row.get("artifact"):
             yield row["artifact"], row["sha256"]
+    if isinstance(checker_review, dict):
+        checks = checker_review.get("checks_run", [])
+        if isinstance(checks, list):
+            for row in checks:
+                if isinstance(row, dict) and row.get("artifact") and row.get("sha256"):
+                    yield str(row["artifact"]), str(row["sha256"])
 
 
 def _cell(value: str) -> str:
@@ -335,6 +431,77 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
         elif "distinct_checker_actor" in info:
             extra_parts.append(f"distinct_checker_actor={info['distinct_checker_actor']}")
         lines.append(f"| {label} | `{status}` | {', '.join(extra_parts)} |")
+
+    checker = bundle.get("checker_review")
+    if isinstance(checker, dict) and checker.get("verdict"):
+        verdict = str(checker.get("verdict", ""))
+        lines.extend(["", "### Independent Checker Review"])
+        if verdict == "stale":
+            prev_verdict = checker.get("previous_verdict", "unknown")
+            prev_sha = str(checker.get("previous_commit_sha", ""))[:12]
+            reasons = ", ".join(checker.get("stale_reasons", [])) or "inputs changed"
+            lines.append(
+                f"- **Verdict**: `stale` (previous `{prev_verdict}` at `{prev_sha}`; invalidated by `{reasons}`)"
+            )
+        else:
+            mode = checker.get("mode", "legacy_cli")
+            actor = checker.get("actor", "unknown")
+            c_sha = str(checker.get("commit_sha", ""))[:12]
+            lines.append(
+                f"- **Verdict**: `{verdict}` by `{actor}` (mode=`{mode}`, commit=`{c_sha}`)"
+            )
+            if checker.get("pack_sha256"):
+                lines.append(f"- **Review Pack SHA-256**: `{str(checker['pack_sha256'])[:16]}`")
+        history = checker.get("history", [])
+        if isinstance(history, list) and history:
+            summary_rounds = ", ".join(
+                f"`{r.get('verdict', '?')}` @ `{str(r.get('commit_sha', ''))[:7]}` ({r.get('findings_count', 0)} findings)"
+                for r in history
+                if isinstance(r, dict)
+            )
+            if summary_rounds:
+                lines.append(f"- **Prior Rounds ({len(history)})**: {summary_rounds}")
+        if checker.get("summary"):
+            lines.extend(["", str(checker["summary"])])
+        checks_run = checker.get("checks_run", [])
+        if isinstance(checks_run, list) and checks_run:
+            lines.extend(
+                [
+                    "",
+                    "| INV | Case | Status | Observed | Local artifact |",
+                    "| --- | --- | --- | --- | --- |",
+                ]
+            )
+            for row in checks_run:
+                if not isinstance(row, dict):
+                    continue
+                fields = [
+                    str(row.get("inv", "-")),
+                    str(row.get("case", "")),
+                    str(row.get("status", "")),
+                    str(row.get("observed", "")),
+                    str(row.get("artifact", "")),
+                ]
+                lines.append("| " + " | ".join(_cell(val) for val in fields) + " |")
+        findings = checker.get("findings", [])
+        if isinstance(findings, list) and findings:
+            lines.extend(
+                [
+                    "",
+                    "| Severity | Location | Invariant | Finding |",
+                    "| --- | --- | --- | --- |",
+                ]
+            )
+            for item in findings:
+                if not isinstance(item, dict):
+                    continue
+                fields = [
+                    str(item.get("severity", "")),
+                    str(item.get("location", "-")),
+                    str(item.get("invariant", "-")),
+                    str(item.get("summary", "")),
+                ]
+                lines.append("| " + " | ".join(_cell(val) for val in fields) + " |")
 
     rollout = bundle.get("rollout_and_monitor", {})
     lines.extend(

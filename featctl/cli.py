@@ -1,4 +1,4 @@
-"""featctl CLI: init, new, preview, bundle, ship, learn."""
+"""featctl CLI: init, new, preview, check, bundle, ship, learn."""
 
 from __future__ import annotations
 
@@ -22,8 +22,22 @@ from featctl.bundle import (
     safe_read_json,
     utc_now_iso,
 )
-from featctl.config import DEFAULT_TOML, classify_risk, explain_risk, load_settings
-from featctl.evidence import artifact_digest, design_inputs, snapshot, snapshot_changes
+from featctl.checker import (
+    build_checker_pack,
+    extract_payload_list,
+    extract_payload_str,
+    normalize_checks_run,
+    normalize_findings,
+    normalize_review_for_bundle,
+    record_checker_review,
+    review_inputs_from_snapshot,
+    round_history_entry,
+    run_isolated_checker,
+    validate_checker_actor,
+    verify_existing_pack,
+)
+from featctl.config import DEFAULT_TOML, classify_risk, explain_risk, load_settings, matches_any
+from featctl.evidence import artifact_digest, design_inputs, digest, snapshot, snapshot_changes
 from featctl.forge import (
     get_forge,
     git_actor,
@@ -32,11 +46,12 @@ from featctl.forge import (
     git_current_branch,
     git_head_sha,
     git_root,
+    normalize_remote_ref,
     run_git,
     verify_remote,
 )
 from featctl.outcome import parse_outcome, scaffold_outcome
-from featctl.verify import run_shell_layer, run_verification_funnel, scan_privacy
+from featctl.verify import collect_visual_evidence, run_shell_layer, run_verification_funnel, scan_privacy
 
 RUNTIME_SKILL_DIRS: dict[str, Path] = {
     "claude": Path(".claude/commands/featctl"),
@@ -294,6 +309,173 @@ def cmd_preview(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     }
 
 
+def _parse_json_items(raw_items: list[str], flag_name: str) -> list[dict[str, Any]]:
+    parsed: list[dict[str, Any]] = []
+    for raw in raw_items:
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise FeatctlError(f"Invalid JSON passed to {flag_name}: {exc}") from exc
+        if not isinstance(obj, dict):
+            raise FeatctlError(f"{flag_name} expects a JSON object.")
+        parsed.append(obj)
+    return parsed
+
+
+def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    settings = load_settings(root)
+    fdir = _feature_dir(root, args.feature_id)
+    outcome = parse_outcome(fdir / "outcome.md", expected_id=args.feature_id)
+
+    base_ref = args.base or settings.forge.base_branch
+    base_sha = run_git(root, "rev-parse", base_ref)
+    preview_state = safe_read_json(fdir / "preview.json")
+    design = preview_state.get("design", {})
+    mock = design.get("mock_path", "")
+    snap = snapshot(root, fdir, base_ref, mock)
+    if snap["worktree_dirty"]:
+        raise FeatctlError(
+            "Working tree is dirty. Commit changes before running `featctl check` so Checker audits HEAD."
+        )
+
+    head_sha = snap["head"]
+    merge_base = snap["merge_base"]
+    review_inputs = review_inputs_from_snapshot(snap)
+    changed = git_changed_files(root, base_ref, include_working_tree=False)
+    risk_tier, risk_reasons = classify_risk(changed, settings.risk_rules, outcome.declared_tier)
+    visual = collect_visual_evidence(fdir, changed, settings.verification, design_active=bool(mock))
+    builder_actor = git_actor(root)
+
+    has_session_verdict = bool(args.verdict or args.result_file)
+    explicit_command = args.command.strip()
+
+    if args.pack and (has_session_verdict or explicit_command):
+        raise FeatctlError("Do not combine --pack with --verdict, --result-file, or --command.")
+    if has_session_verdict and explicit_command:
+        raise FeatctlError("Do not combine --command with --verdict or --result-file.")
+
+    if args.pack:
+        pack_info = build_checker_pack(
+            root=root,
+            fdir=fdir,
+            outcome=outcome,
+            base_ref=base_ref,
+            base_sha=base_sha,
+            head_sha=head_sha,
+            merge_base=merge_base,
+            risk_tier=risk_tier,
+            risk_reasons=risk_reasons,
+            inputs=review_inputs,
+            changed_files=changed,
+            visual_artifacts=visual["items"],
+        )
+        return {
+            "command": "check",
+            "mode": "pack",
+            "feature_id": outcome.feature_id,
+            "commit_sha": head_sha,
+            "risk_tier": risk_tier,
+            "pack_path": pack_info["pack_path"],
+            "pack_sha256": pack_info["pack_sha256"],
+            "diff_path": pack_info["diff_path"],
+            "prompt_path": pack_info["prompt_path"],
+        }
+
+    if has_session_verdict:
+        pack_sha = verify_existing_pack(
+            fdir=fdir,
+            head_sha=head_sha,
+            review_inputs=review_inputs,
+            expected_pack_sha=args.pack_sha,
+        )
+        payload: dict[str, Any] = {}
+        if args.result_file:
+            res_path = Path(args.result_file)
+            if not res_path.is_absolute():
+                res_path = root / res_path
+            if res_path.is_symlink():
+                raise FeatctlError(f"Refusing to read symlinked state file: {res_path}")
+            if not res_path.exists():
+                raise FeatctlError(f"Checker result file not found: {args.result_file}")
+            payload = safe_read_json(res_path)
+
+        verdict = args.verdict or extract_payload_str(payload, "verdict")
+        actor = args.actor or extract_payload_str(payload, "actor")
+        summary = args.summary if args.summary else extract_payload_str(payload, "summary")
+        raw_checks = extract_payload_list(payload, "checks_run")
+        raw_findings = extract_payload_list(payload, "findings")
+        if args.check:
+            raw_checks.extend(_parse_json_items(args.check, "--check"))
+        if args.finding:
+            raw_findings.extend(_parse_json_items(args.finding, "--finding"))
+
+        checks_run = normalize_checks_run(raw_checks, fdir)
+        findings = normalize_findings(raw_findings)
+        review = record_checker_review(
+            root=root,
+            fdir=fdir,
+            verdict=verdict,
+            actor=actor,
+            builder_actor=builder_actor,
+            mode="independent_session",
+            head_sha=head_sha,
+            inputs=review_inputs,
+            pack_sha256=pack_sha,
+            summary=summary,
+            checks_run=checks_run,
+            findings=findings,
+            require_checks=settings.checker.require_checks,
+        )
+        return {
+            "command": "check",
+            "mode": "independent_session",
+            "feature_id": outcome.feature_id,
+            "review_path": str((fdir / "checker-review.json").relative_to(root)),
+            "pack_sha256": pack_sha,
+            "review": review,
+        }
+
+    command = explicit_command or settings.checker.command
+    if command.strip():
+        timeout_sec = args.timeout if args.timeout is not None else settings.checker.timeout_sec
+        if timeout_sec < 1:
+            raise FeatctlError("--timeout must be a positive integer.")
+        pack_info, review = run_isolated_checker(
+            root=root,
+            fdir=fdir,
+            command=command,
+            timeout_sec=timeout_sec,
+            outcome=outcome,
+            base_ref=base_ref,
+            base_sha=base_sha,
+            head_sha=head_sha,
+            merge_base=merge_base,
+            risk_tier=risk_tier,
+            risk_reasons=risk_reasons,
+            inputs=review_inputs,
+            changed_files=changed,
+            visual_artifacts=visual["items"],
+            builder_actor=builder_actor,
+            require_checks=settings.checker.require_checks,
+            actor_override=args.actor,
+        )
+        return {
+            "command": "check",
+            "mode": "isolated_command",
+            "feature_id": outcome.feature_id,
+            "pack_path": pack_info["pack_path"],
+            "pack_sha256": pack_info["pack_sha256"],
+            "prompt_path": pack_info["prompt_path"],
+            "review_path": str((fdir / "checker-review.json").relative_to(root)),
+            "review": review,
+        }
+
+    raise FeatctlError(
+        "No checker action specified. Pass `--pack` to build a Builder-rationale-free review pack, "
+        "`--verdict` / `--result-file` to record an independent review, or configure `[checker].command` / `--command`."
+    )
+
+
 def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     settings = load_settings(root)
     fdir = _feature_dir(root, args.feature_id)
@@ -313,27 +495,51 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     builder_actor = git_actor(root)
 
     review_path = fdir / "checker-review.json"
-    review_inputs = {key: before[key] for key in ("merge_base", "outcome_sha256", "mock_sha256")}
-    checker_review = safe_read_json(review_path)
+    review_inputs = review_inputs_from_snapshot(before)
+    disk_review = safe_read_json(review_path)
     if args.checker_approve:
         actor = (args.checker or "").strip()
         if not actor:
             raise FeatctlError("--checker-approve requires --checker <actor-id>.")
-        if actor == builder_actor:
-            raise FeatctlError("Product Checker actor must be distinct from Product Builder actor.")
-        checker_review = {
+        actor = validate_checker_actor(actor, builder_actor, root=root)
+        if str(disk_review.get("verdict", "")).strip().lower() == "request_changes":
+            raise FeatctlError(
+                "Cannot override an active or prior request_changes review with legacy --checker-approve; "
+                "commit fixes and re-run `featctl check <id>`."
+            )
+        if str(disk_review.get("mode", "")) in ("isolated_command", "independent_session"):
+            raise FeatctlError(
+                "Cannot overwrite an independent Checker review with legacy --checker-approve; "
+                "use `featctl check <id>`."
+            )
+        history: list[dict[str, Any]] = []
+        if isinstance(disk_review.get("history"), list):
+            history = [item for item in disk_review["history"] if isinstance(item, dict)]
+        prior = round_history_entry(disk_review)
+        if prior is not None:
+            history.append(prior)
+        checker_review: dict[str, Any] = {
+            "schema_version": 2,
             "actor": actor,
+            "mode": "legacy_cli",
             "verdict": "approve",
             "inputs": review_inputs,
             "commit_sha": head_sha,
             "notes": args.notes or "",
+            "checks_run": [],
+            "findings": [],
             "reviewed_at": utc_now_iso(),
+            "history": history,
         }
         atomic_write_json(review_path, checker_review)
-    elif checker_review and (
-        checker_review.get("commit_sha") != head_sha or checker_review.get("inputs") != review_inputs
-    ):
-        checker_review = {"verdict": "stale", "previous_commit_sha": checker_review.get("commit_sha", "")}
+        before["checker_review_sha256"] = digest(review_path)
+    else:
+        checker_review = normalize_review_for_bundle(
+            disk_review,
+            head_sha=head_sha,
+            review_inputs=review_inputs,
+            fdir=fdir,
+        )
 
     if design.get("approved_outcome_sha256"):
         design["design_drift"] = any(
@@ -341,7 +547,16 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             for key in ("outcome_sha256", "mock_path", "mock_sha256")
         )
 
-    checker_actor = str(checker_review.get("actor", "")) if checker_review.get("verdict") == "approve" else ""
+    checker_actor = ""
+    if checker_review.get("verdict") == "approve":
+        checks_run = checker_review.get("checks_run", [])
+        has_pass = isinstance(checks_run, list) and any(
+            isinstance(item, dict) and str(item.get("status", "")).lower() == "pass"
+            for item in checks_run
+        )
+        if not settings.checker.require_checks or has_pass:
+            checker_actor = str(checker_review.get("actor", ""))
+
     verification = run_verification_funnel(
         root=root,
         cfg=settings.verification,
@@ -376,13 +591,14 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     if args.summary:
         bundle["agent_summary"] = args.summary
     bundle_path = fdir / "evidence-bundle.json"
-    digest = atomic_write_json(bundle_path, bundle)
+    bundle_digest = atomic_write_json(bundle_path, bundle)
     out: dict[str, Any] = {
         "command": "bundle",
         "feature_id": outcome.feature_id,
         "bundle_path": str(bundle_path.relative_to(root)),
-        "evidence_sha256": digest,
+        "evidence_sha256": bundle_digest,
         "risk_tier": risk_tier,
+        "checker_verdict": checker_review.get("verdict", "missing"),
         "invariant_coverage": verification.get("invariant_matrix", {}),
         "visual_evidence": verification.get("visual_evidence", {}),
         "ready_to_ship": bundle["ready_to_ship"],
@@ -415,10 +631,65 @@ def cmd_ship(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     if changes or bundle.get("commit_sha") != current["head"]:
         reason = ", ".join(changes) or "HEAD"
         raise FeatctlError(f"Stale evidence bundle ({reason}). Re-run `featctl bundle {args.feature_id}`.")
-    blockers = evaluate_ship_gates(bundle["risk_tier"], bundle["preview"], verification)
+
+    disk_review = safe_read_json(fdir / "checker-review.json")
+    active_review = normalize_review_for_bundle(
+        disk_review,
+        head_sha=current["head"],
+        review_inputs=review_inputs_from_snapshot(current),
+        fdir=fdir,
+    )
+
+    # Recompute authoritative risk classification, protected invariants, and builder identity
+    # from git/outcome/config so tampering evidence-bundle.json cannot bypass ship gates.
+    outcome = parse_outcome(fdir / "outcome.md", expected_id=args.feature_id)
+    changed_committed = git_changed_files(root, base, include_working_tree=False)
+    effective_tier, _ = classify_risk(changed_committed, settings.risk_rules, outcome.declared_tier)
+    if bundle.get("risk_tier") != effective_tier:
+        raise FeatctlError(
+            f"Cannot ship {args.feature_id}: evidence-bundle.json risk_tier mismatch "
+            f"(bundle={bundle.get('risk_tier')}, actual={effective_tier}). Re-run `featctl bundle {args.feature_id}`."
+        )
+
+    touched_protected = [
+        f for f in changed_committed if matches_any(f, settings.verification.protected_invariant_paths)
+    ]
+    l4_raw = verification.get("l4_ci_tamper_check")
+    bundle_touched = (
+        l4_raw.get("protected_invariants_touched", [])
+        if isinstance(l4_raw, dict) and isinstance(l4_raw.get("protected_invariants_touched"), list)
+        else []
+    )
+    if sorted(str(x) for x in bundle_touched) != sorted(touched_protected):
+        raise FeatctlError(
+            f"Cannot ship {args.feature_id}: evidence-bundle.json protected_invariants_touched mismatch. "
+            f"Re-run `featctl bundle {args.feature_id}`."
+        )
+
+    if bundle.get("checker_review") != active_review:
+        raise FeatctlError(
+            f"Cannot ship {args.feature_id}: evidence-bundle.json checker_review does not match "
+            f"checker-review.json. Re-run `featctl bundle {args.feature_id}`."
+        )
+
+    live_builder_actor = git_actor(root)
+    if bundle.get("builder_actor") != live_builder_actor:
+        raise FeatctlError(
+            f"Cannot ship {args.feature_id}: evidence-bundle.json builder_actor mismatch. "
+            f"Re-run `featctl bundle {args.feature_id}`."
+        )
+
+    blockers = evaluate_ship_gates(
+        effective_tier,
+        bundle["preview"],
+        verification,
+        checker_review=active_review,
+        builder_actor=live_builder_actor,
+        settings=settings,
+    )
     if blockers:
         raise FeatctlError(f"Cannot ship {args.feature_id}: {'; '.join(blockers)}")
-    for ref, sha in referenced_artifacts(verification):
+    for ref, sha in referenced_artifacts(verification, active_review):
         if artifact_digest(fdir, ref) != sha:
             raise FeatctlError(f"Changed artifact: {ref}. Re-run bundle.")
 
@@ -432,7 +703,7 @@ def cmd_ship(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
     title = f"[{bundle['feature_id']}] {bundle['title']}"
     branch = git_current_branch(root)
-    if branch == base:
+    if branch == base or normalize_remote_ref(branch) == normalize_remote_ref(base):
         raise FeatctlError(f"Refusing to ship from base branch '{base}'; create a feature branch first.")
 
     if args.dry_run:
@@ -532,6 +803,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_prev.add_argument("--approve", action="store_true", help="Lock approval after explicit human confirmation")
     p_prev.add_argument("--approver", default="")
 
+    p_chk = sub.add_parser(
+        "check",
+        help="Build a Builder-rationale-free review pack, run an isolated Checker, or record an independent verdict",
+    )
+    p_chk.add_argument("feature_id")
+    p_chk.add_argument("--base", default="")
+    p_chk.add_argument("--pack", action="store_true", help="Emit checker-pack.json, checker-diff.patch, and checker-prompt.md")
+    p_chk.add_argument("--command", default="", help="Run an isolated Checker command in a temporary detached worktree at HEAD")
+    p_chk.add_argument("--timeout", type=int, default=None, help="Timeout in seconds for isolated Checker command")
+    p_chk.add_argument("--verdict", choices=["approve", "request_changes"], default="", help="Record independent session verdict")
+    p_chk.add_argument("--actor", default="", help="Independent Checker actor identifier (must differ from Builder)")
+    p_chk.add_argument("--summary", default="", help="Concise independent review assessment")
+    p_chk.add_argument("--check", action="append", default=[], help="JSON object describing an executed adversarial check (repeatable)")
+    p_chk.add_argument("--finding", action="append", default=[], help="JSON object describing a structured finding (repeatable)")
+    p_chk.add_argument("--result-file", default="", help="Path to JSON verdict file emitted by an independent Checker")
+    p_chk.add_argument("--pack-sha", default="", help="Expected SHA-256 of checker-pack.json to prevent stale recording")
+
     p_bun = sub.add_parser("bundle", help="Run verification layers, collect visual evidence, and emit evidence-bundle.json")
     p_bun.add_argument("feature_id")
     p_bun.add_argument("--base", default="")
@@ -568,6 +856,7 @@ def main(argv: list[str] | None = None) -> int:
             "init": cmd_init,
             "new": cmd_new,
             "preview": cmd_preview,
+            "check": cmd_check,
             "bundle": cmd_bundle,
             "ship": cmd_ship,
             "learn": cmd_learn,

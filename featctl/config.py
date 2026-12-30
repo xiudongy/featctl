@@ -12,6 +12,7 @@ from featctl import FeatctlError
 
 RiskTier = Literal["tier_1", "tier_2", "tier_3"]
 TIER_ORDER: dict[RiskTier, int] = {"tier_1": 1, "tier_2": 2, "tier_3": 3}
+VALID_TIERS: tuple[RiskTier, ...] = ("tier_1", "tier_2", "tier_3")
 VALID_FORGES = {"github", "gitlab", "local"}
 VALID_VISUAL_MODES = {"auto", "always", "off"}
 
@@ -69,12 +70,23 @@ class RiskRulesConfig:
 
 
 @dataclass(frozen=True)
+class CheckerConfig:
+    require_on_tiers: tuple[RiskTier, ...] = ("tier_2", "tier_3")
+    require_on_protected_invariants: bool = True
+    require_checks: bool = True
+    require_isolated_command: bool = False
+    command: str = ""
+    timeout_sec: int = 600
+
+
+@dataclass(frozen=True)
 class Settings:
     version: int = 2
     forge: ForgeConfig = field(default_factory=ForgeConfig)
     preview: PreviewConfig = field(default_factory=PreviewConfig)
     verification: VerificationConfig = field(default_factory=VerificationConfig)
     risk_rules: RiskRulesConfig = field(default_factory=RiskRulesConfig)
+    checker: CheckerConfig = field(default_factory=CheckerConfig)
 
 
 DEFAULT_TOML = """\
@@ -110,6 +122,14 @@ lockfiles = ["uv.lock", "package-lock.json", "pnpm-lock.yaml", "poetry.lock", "C
 [risk_rules]
 tier3_paths = ["src/ledger/**", "src/auth/**", "migrations/irreversible/**"]
 tier2_paths = ["migrations/**", "api/schema/**", "openapi/**"]
+
+[checker]
+require_on_tiers = ["tier_2", "tier_3"]
+require_on_protected_invariants = true
+require_checks = true
+require_isolated_command = false
+command = ""                  # e.g. "codex exec --full-auto - < $FEATCTL_PROMPT_PATH"
+timeout_sec = 600
 """
 
 
@@ -117,6 +137,35 @@ def _as_str_tuple(val: object, field_name: str) -> tuple[str, ...]:
     if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
         raise FeatctlError(f"Config field '{field_name}' must be a list of strings.")
     return tuple(val)
+
+
+def _as_tier_tuple(val: object, field_name: str) -> tuple[RiskTier, ...]:
+    raw = _as_str_tuple(val, field_name)
+    out: list[RiskTier] = []
+    for item in raw:
+        if item == "tier_1":
+            out.append("tier_1")
+        elif item == "tier_2":
+            out.append("tier_2")
+        elif item == "tier_3":
+            out.append("tier_3")
+        else:
+            raise FeatctlError(
+                f"Unsupported tier '{item}' in '{field_name}'; expected one of {list(VALID_TIERS)}."
+            )
+    return tuple(out)
+
+
+def _as_bool(val: object, field_name: str) -> bool:
+    if not isinstance(val, bool):
+        raise FeatctlError(f"Config field '{field_name}' must be a boolean.")
+    return val
+
+
+def _as_positive_int(val: object, field_name: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+        raise FeatctlError(f"Config field '{field_name}' must be a positive integer.")
+    return val
 
 
 def _as_str_map_tuple(val: object, field_name: str) -> tuple[tuple[str, str], ...]:
@@ -153,6 +202,9 @@ def load_settings(root: Path) -> Settings:
     p_raw = raw.get("preview", {})
     v_raw = raw.get("verification", {})
     r_raw = raw.get("risk_rules", {})
+    c_raw = raw.get("checker", {})
+    if not isinstance(c_raw, dict):
+        raise FeatctlError("Config section '[checker]' must be a table.")
 
     min_kill = float(v_raw.get("mutation_min_kill_rate", 0.80))
     if not (0.0 <= min_kill <= 1.0):
@@ -166,6 +218,7 @@ def load_settings(root: Path) -> Settings:
 
     defaults_v = VerificationConfig()
     defaults_r = RiskRulesConfig()
+    defaults_c = CheckerConfig()
 
     return Settings(
         version=int(version),
@@ -211,6 +264,29 @@ def load_settings(root: Path) -> Settings:
             tier2_paths=_as_str_tuple(
                 r_raw.get("tier2_paths", list(defaults_r.tier2_paths)),
                 "risk_rules.tier2_paths",
+            ),
+        ),
+        checker=CheckerConfig(
+            require_on_tiers=_as_tier_tuple(
+                c_raw.get("require_on_tiers", list(defaults_c.require_on_tiers)),
+                "checker.require_on_tiers",
+            ),
+            require_on_protected_invariants=_as_bool(
+                c_raw.get("require_on_protected_invariants", defaults_c.require_on_protected_invariants),
+                "checker.require_on_protected_invariants",
+            ),
+            require_checks=_as_bool(
+                c_raw.get("require_checks", defaults_c.require_checks),
+                "checker.require_checks",
+            ),
+            require_isolated_command=_as_bool(
+                c_raw.get("require_isolated_command", defaults_c.require_isolated_command),
+                "checker.require_isolated_command",
+            ),
+            command=str(c_raw.get("command", defaults_c.command)),
+            timeout_sec=_as_positive_int(
+                c_raw.get("timeout_sec", defaults_c.timeout_sec),
+                "checker.timeout_sec",
             ),
         ),
     )
