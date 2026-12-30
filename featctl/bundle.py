@@ -175,11 +175,16 @@ def evaluate_ship_gates(
             blockers.append("Independent Checker approval contains failed adversarial check(s).")
 
         if checker_required:
-            if cfg.require_isolated_command and mode != "isolated_command":
+            if mode == "legacy_cli":
+                blockers.append(
+                    "Legacy `bundle --checker-approve` cannot satisfy Independent Checker gates; "
+                    "run `featctl check <id>` instead."
+                )
+            elif cfg.require_isolated_command and mode != "isolated_command":
                 blockers.append(
                     "Checker policy requires isolated_command mode (`featctl check <id>` with [checker].command)."
                 )
-            if cfg.require_checks:
+            elif cfg.require_checks:
                 has_pass = isinstance(checks_run, list) and any(
                     isinstance(item, dict)
                     and str(item.get("status", "")).lower() == "pass"

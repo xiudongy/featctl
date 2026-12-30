@@ -321,7 +321,27 @@ def build_checker_pack(
     }
 
 
-def _round_history_entry(existing: dict[str, Any]) -> dict[str, Any] | None:
+def extract_payload_str(payload: dict[str, Any], key: str, *, default: str = "") -> str:
+    """Extract an optional string field from a Checker payload, rejecting null or non-string values."""
+    if key not in payload:
+        return default
+    val = payload[key]
+    if not isinstance(val, str):
+        raise FeatctlError(f"Checker payload field '{key}' must be a string.")
+    return val
+
+
+def extract_payload_list(payload: dict[str, Any], key: str) -> list[Any]:
+    """Extract an optional list field from a Checker payload, rejecting non-list values."""
+    if key not in payload:
+        return []
+    val = payload[key]
+    if not isinstance(val, list):
+        raise FeatctlError(f"Checker payload field '{key}' must be a list.")
+    return list(val)
+
+
+def round_history_entry(existing: dict[str, Any]) -> dict[str, Any] | None:
     verdict = existing.get("verdict")
     if verdict not in VALID_VERDICTS:
         return None
@@ -406,7 +426,7 @@ def record_checker_review(
     history: list[dict[str, Any]] = []
     if isinstance(existing.get("history"), list):
         history = [item for item in existing["history"] if isinstance(item, dict)]
-    prior = _round_history_entry(existing)
+    prior = round_history_entry(existing)
     if prior is not None:
         history.append(prior)
 
@@ -447,7 +467,11 @@ def normalize_review_for_bundle(
     pack_sha = str(disk_review.get("pack_sha256", ""))
     if pack_sha and fdir is not None:
         pack_path = fdir / "checker-pack.json"
-        if pack_path.exists():
+        if pack_path.is_symlink():
+            raise FeatctlError(f"Refusing symlink: {pack_path}")
+        if not pack_path.is_file():
+            stale_reasons.append("pack_missing")
+        else:
             current_pack_sha = digest(pack_path)
             if current_pack_sha != pack_sha:
                 stale_reasons.append("pack_sha256")
@@ -498,18 +522,33 @@ def verify_existing_pack(
 
 
 def _extract_verdict_payload(result_path: Path, stdout: str) -> dict[str, Any] | None:
-    if result_path.exists():
+    if result_path.exists() or result_path.is_symlink():
         return safe_read_json(result_path)
-    lines = [line.strip() for line in stdout.splitlines() if line.strip()]
-    for line in reversed(lines):
-        if line.startswith("{") and line.endswith("}"):
-            try:
-                parsed = json.loads(line)
-                if isinstance(parsed, dict):
-                    return parsed
-            except json.JSONDecodeError:
-                continue
-    return None
+    stripped = stdout.strip()
+    if not stripped:
+        return None
+    # Try parsing entire stdout first (handles pretty-printed multi-line JSON cleanly).
+    if stripped.startswith("{") and stripped.endswith("}"):
+        try:
+            parsed = json.loads(stripped)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+    # Scan backwards from each '{' to recover a trailing single-line or multi-line JSON object after logs.
+    decoder = json.JSONDecoder()
+    idx = len(stripped)
+    while True:
+        pos = stripped.rfind("{", 0, idx)
+        if pos == -1:
+            return None
+        try:
+            parsed, end = decoder.raw_decode(stripped, pos)
+            if isinstance(parsed, dict) and not stripped[end:].strip():
+                return parsed
+        except json.JSONDecodeError:
+            pass
+        idx = pos
 
 
 def run_isolated_checker(
@@ -611,7 +650,8 @@ def run_isolated_checker(
             f"Isolated Checker did not emit a structured JSON verdict (exit {proc.returncode}): {tail or 'no output'}"
         )
 
-    verdict = str(payload.get("verdict", "")).strip().lower()
+    raw_verdict = extract_payload_str(payload, "verdict")
+    verdict = raw_verdict.strip().lower()
     if verdict == "approve" and proc.returncode != 0:
         raise FeatctlError(
             f"Isolated Checker exited non-zero ({proc.returncode}) despite returning verdict='approve'."
@@ -620,10 +660,13 @@ def run_isolated_checker(
         tail = (proc.stderr.strip() or proc.stdout.strip())[-400:]
         raise FeatctlError(f"Isolated Checker command failed (exit {proc.returncode}): {tail or 'no output'}")
 
-    actor = actor_override.strip() or str(payload.get("actor", "")).strip() or "checker:isolated-command"
-    summary = str(payload.get("summary", ""))
-    checks_run = normalize_checks_run(payload.get("checks_run", []), fdir)
-    findings = normalize_findings(payload.get("findings", []))
+    payload_actor = extract_payload_str(payload, "actor") if "actor" in payload else ""
+    if "actor" in payload and not payload_actor.strip() and not actor_override.strip():
+        raise FeatctlError("Checker payload field 'actor' must be a non-empty string.")
+    actor = actor_override.strip() or payload_actor.strip() or "checker:isolated-command"
+    summary = extract_payload_str(payload, "summary")
+    checks_run = normalize_checks_run(extract_payload_list(payload, "checks_run"), fdir)
+    findings = normalize_findings(extract_payload_list(payload, "findings"))
 
     review = record_checker_review(
         root=root,

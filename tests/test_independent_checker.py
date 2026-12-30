@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from featctl.cli import main
 from featctl.config import load_settings
+from featctl.forge import GitHubAdapter, normalize_remote_ref
 
 
 class TestIndependentChecker(unittest.TestCase):
@@ -476,10 +477,10 @@ class TestIndependentChecker(unittest.TestCase):
         self.assertEqual(self.git("worktree", "list"), before_worktrees)
 
     def test_anti_tamper_at_ship_and_legacy_checker_approve_cannot_bypass(self) -> None:
-        # Legacy bundle --checker-approve cannot bypass require_checks=true on Tier 2
+        # Legacy bundle --checker-approve cannot satisfy Tier 2 Checker gates
         b_legacy = self.cli("bundle", "CHK-1", "--checker-approve", "--checker", "checker:legacy")
         self.assertFalse(b_legacy["ready_to_ship"])
-        self.assertTrue(any("passing adversarial check" in msg for msg in b_legacy["blockers"]))
+        self.assertTrue(any("cannot satisfy Independent Checker gates" in msg for msg in b_legacy["blockers"]))
 
         # Even if someone hand-edits evidence-bundle.json to forge a valid approval, ship re-reads disk and blocks
         bundle_path = self.fdir / "evidence-bundle.json"
@@ -496,7 +497,45 @@ class TestIndependentChecker(unittest.TestCase):
         bundle_path.write_text(json.dumps(tampered), encoding="utf-8")
         self.cli("ship", "CHK-1", "--dry-run", error="Cannot ship CHK-1")
 
+        # Tampering risk_tier to tier_1 inside evidence-bundle.json must also be blocked at ship
+        tampered_tier = json.loads(bundle_path.read_text(encoding="utf-8"))
+        tampered_tier["risk_tier"] = "tier_1"
+        bundle_path.write_text(json.dumps(tampered_tier), encoding="utf-8")
+        self.cli("ship", "CHK-1", "--dry-run", error="risk_tier mismatch")
+
         # Now run a legitimate check + bundle, then tamper checker-review.json on disk -> ship catches staleness
+        (self.fdir / "checker-review.json").unlink()
+        pack = self.cli("check", "CHK-1", "--pack")
+        self.cli(
+            "check",
+            "CHK-1",
+            "--verdict",
+            "approve",
+            "--actor",
+            "checker:real",
+            "--pack-sha",
+            pack["pack_sha256"],
+            "--check",
+            json.dumps({"case": "real_probe", "status": "pass"}),
+        )
+        self.assertTrue(self.cli("bundle", "CHK-1")["ready_to_ship"])
+
+        # Tampering bundle['checker_review'] summary while keeping disk review intact must be blocked at ship
+        tampered_md = json.loads(bundle_path.read_text(encoding="utf-8"))
+        tampered_md["checker_review"]["summary"] = "forged PR markdown summary"
+        bundle_path.write_text(json.dumps(tampered_md), encoding="utf-8")
+        self.cli("ship", "CHK-1", "--dry-run", error="checker_review does not match")
+
+        # Re-bundle cleanly, then delete checker-pack.json -> ship catches missing pack
+        self.assertTrue(self.cli("bundle", "CHK-1")["ready_to_ship"])
+        (self.fdir / "checker-pack.json").unlink()
+        self.cli("ship", "CHK-1", "--dry-run", error="checker_pack_sha256")
+        # Re-bundling after pack deletion marks review stale (pack_missing)
+        b_missing_pack = self.cli("bundle", "CHK-1")
+        self.assertFalse(b_missing_pack["ready_to_ship"])
+        self.assertEqual(b_missing_pack["checker_verdict"], "stale")
+
+        # Rebuild pack + re-approve + bundle, then tamper checker-review.json -> ship catches staleness
         pack = self.cli("check", "CHK-1", "--pack")
         self.cli(
             "check",
@@ -516,6 +555,133 @@ class TestIndependentChecker(unittest.TestCase):
         review_data["summary"] = "tampered post-bundle"
         review_path.write_text(json.dumps(review_data), encoding="utf-8")
         self.cli("ship", "CHK-1", "--dry-run", error="checker_review_sha256")
+
+    def test_checker_review_regressions_from_independent_audit(self) -> None:
+        # 1) Legacy --checker-approve cannot override request_changes on Tier 1
+        self.cli("new", "REG-T1", "--tier", "1", "--title", "Tier 1 Request Changes Guard")
+        pack = self.cli("check", "REG-T1", "--pack")
+        self.cli(
+            "check",
+            "REG-T1",
+            "--verdict",
+            "request_changes",
+            "--actor",
+            "checker:auditor",
+            "--pack-sha",
+            pack["pack_sha256"],
+            "--finding",
+            json.dumps({"severity": "P0", "summary": "Critical bug"}),
+        )
+        self.cli(
+            "bundle",
+            "REG-T1",
+            "--checker-approve",
+            "--checker",
+            "checker:bypass",
+            error="Cannot override an active or prior request_changes",
+        )
+
+        # 2) Tampering protected_invariants_touched in evidence-bundle.json blocked at ship
+        self.cli("new", "REG-PROT", "--tier", "1", "--title", "Protected Tamper Guard")
+        (self.root / "tests/invariants").mkdir(parents=True, exist_ok=True)
+        (self.root / "tests/invariants/test_guard.py").write_text("assert True\n", encoding="utf-8")
+        self.commit("test: add protected invariant")
+        self.cli("bundle", "REG-PROT")
+        prot_bundle = self.root / ".featctl/REG-PROT/evidence-bundle.json"
+        data = json.loads(prot_bundle.read_text(encoding="utf-8"))
+        data["verification"]["l4_ci_tamper_check"]["protected_invariants_touched"] = []
+        prot_bundle.write_text(json.dumps(data), encoding="utf-8")
+        self.cli("ship", "REG-PROT", "--dry-run", error="protected_invariants_touched mismatch")
+
+        # 3) Relative symlink --result-file must be rejected
+        pack2 = self.cli("check", "CHK-1", "--pack")
+        real_res = self.fdir / "real-verdict.json"
+        real_res.write_text(
+            json.dumps(
+                {
+                    "verdict": "approve",
+                    "actor": "checker:sym",
+                    "checks_run": [{"case": "c1", "status": "pass"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        sym_res = self.fdir / "sym-verdict.json"
+        sym_res.symlink_to(real_res)
+        self.cli(
+            "check",
+            "CHK-1",
+            "--result-file",
+            ".featctl/CHK-1/sym-verdict.json",
+            "--pack-sha",
+            pack2["pack_sha256"],
+            error="Refusing to read symlinked state file",
+        )
+
+        # 4) Malformed --result-file with non-list findings or null actor/summary must fail cleanly
+        bad_findings = self.fdir / "bad-findings.json"
+        bad_findings.write_text(
+            json.dumps(
+                {
+                    "verdict": "approve",
+                    "actor": "checker:bad",
+                    "checks_run": [{"case": "c1", "status": "pass"}],
+                    "findings": {"severity": "P0", "summary": "Should not be dropped"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.cli(
+            "check",
+            "CHK-1",
+            "--result-file",
+            str(bad_findings),
+            "--pack-sha",
+            pack2["pack_sha256"],
+            error="must be a list",
+        )
+        null_actor = self.fdir / "null-actor.json"
+        null_actor.write_text(
+            json.dumps(
+                {
+                    "verdict": "approve",
+                    "actor": None,
+                    "summary": None,
+                    "checks_run": [{"case": "c1", "status": "pass"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.cli(
+            "check",
+            "CHK-1",
+            "--result-file",
+            str(null_actor),
+            "--pack-sha",
+            pack2["pack_sha256"],
+            error="must be a string",
+        )
+
+        # 5) Multi-line pretty-printed JSON on stdout (preceded by log lines) succeeds in isolated_command mode
+        multiline_cmd = (
+            'python3 -c \''
+            'import json; print("running probe..."); '
+            'print(json.dumps({"verdict": "approve", "actor": "checker:pretty", '
+            '"summary": "ok", "checks_run": [{"case": "ml", "status": "pass"}]}, indent=2))'
+            '\''
+        )
+        ml_res = self.cli("check", "CHK-1", "--command", multiline_cmd)
+        self.assertEqual(ml_res["review"]["actor"], "checker:pretty")
+
+        # 6) normalize_remote_ref strips refs/remotes/origin/ and remote_base_sha handles origin/ prefix
+        self.assertEqual(normalize_remote_ref("refs/remotes/origin/main"), "main")
+        self.assertEqual(normalize_remote_ref("origin/feat/v0.5"), "feat/v0.5")
+        with tempfile.TemporaryDirectory() as mirror:
+            self.git("clone", "--bare", ".", mirror)
+            self.git("remote", "add", "origin", mirror)
+            self.git("fetch", "origin")
+            sha = GitHubAdapter(self.root).remote_base_sha("origin/main")
+            self.assertEqual(len(sha), 40)
 
     def test_verify_remote_handles_origin_prefixed_base(self) -> None:
         self.cfg.write_text(

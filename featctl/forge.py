@@ -72,12 +72,11 @@ def git_changed_files(
 
 
 def normalize_remote_ref(ref: str) -> str:
-    """Strip common remote/ref prefixes so origin/main and refs/heads/main map cleanly to main."""
+    """Strip common remote/ref prefixes so origin/main and refs/remotes/origin/main map to main."""
     cleaned = ref.strip()
-    if cleaned.startswith("refs/heads/"):
-        cleaned = cleaned.removeprefix("refs/heads/")
-    elif cleaned.startswith("origin/"):
-        cleaned = cleaned.removeprefix("origin/")
+    for prefix in ("refs/remotes/origin/", "refs/heads/", "origin/"):
+        if cleaned.startswith(prefix):
+            return cleaned.removeprefix(prefix)
     return cleaned
 
 
@@ -189,7 +188,7 @@ class GitHubAdapter:
         return self._gh("api", "user", "--jq", ".login")
 
     def remote_base_sha(self, branch: str) -> str:
-        return run_git(self.root, "rev-parse", f"origin/{branch}")
+        return run_git(self.root, "rev-parse", f"origin/{normalize_remote_ref(branch)}")
 
     def upsert_draft_pull_request(
         self, *, branch: str, base: str, title: str, body: str
@@ -256,7 +255,7 @@ class GitLabAdapter:
         return self._glab("api", "user")
 
     def remote_base_sha(self, branch: str) -> str:
-        return run_git(self.root, "rev-parse", f"origin/{branch}")
+        return run_git(self.root, "rev-parse", f"origin/{normalize_remote_ref(branch)}")
 
     def upsert_draft_pull_request(
         self, *, branch: str, base: str, title: str, body: str

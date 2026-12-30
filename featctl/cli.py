@@ -24,16 +24,19 @@ from featctl.bundle import (
 )
 from featctl.checker import (
     build_checker_pack,
+    extract_payload_list,
+    extract_payload_str,
     normalize_checks_run,
     normalize_findings,
     normalize_review_for_bundle,
     record_checker_review,
     review_inputs_from_snapshot,
+    round_history_entry,
     run_isolated_checker,
     validate_checker_actor,
     verify_existing_pack,
 )
-from featctl.config import DEFAULT_TOML, classify_risk, explain_risk, load_settings
+from featctl.config import DEFAULT_TOML, classify_risk, explain_risk, load_settings, matches_any
 from featctl.evidence import artifact_digest, design_inputs, digest, snapshot, snapshot_changes
 from featctl.forge import (
     get_forge,
@@ -389,16 +392,18 @@ def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         if args.result_file:
             res_path = Path(args.result_file)
             if not res_path.is_absolute():
-                res_path = (root / res_path).resolve()
+                res_path = root / res_path
+            if res_path.is_symlink():
+                raise FeatctlError(f"Refusing to read symlinked state file: {res_path}")
             if not res_path.exists():
                 raise FeatctlError(f"Checker result file not found: {args.result_file}")
             payload = safe_read_json(res_path)
 
-        verdict = args.verdict or str(payload.get("verdict", ""))
-        actor = args.actor or str(payload.get("actor", ""))
-        summary = args.summary if args.summary else str(payload.get("summary", ""))
-        raw_checks = list(payload.get("checks_run", [])) if isinstance(payload.get("checks_run"), list) else []
-        raw_findings = list(payload.get("findings", [])) if isinstance(payload.get("findings"), list) else []
+        verdict = args.verdict or extract_payload_str(payload, "verdict")
+        actor = args.actor or extract_payload_str(payload, "actor")
+        summary = args.summary if args.summary else extract_payload_str(payload, "summary")
+        raw_checks = extract_payload_list(payload, "checks_run")
+        raw_findings = extract_payload_list(payload, "findings")
         if args.check:
             raw_checks.extend(_parse_json_items(args.check, "--check"))
         if args.finding:
@@ -497,6 +502,22 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         if not actor:
             raise FeatctlError("--checker-approve requires --checker <actor-id>.")
         actor = validate_checker_actor(actor, builder_actor, root=root)
+        if str(disk_review.get("verdict", "")).strip().lower() == "request_changes":
+            raise FeatctlError(
+                "Cannot override an active or prior request_changes review with legacy --checker-approve; "
+                "commit fixes and re-run `featctl check <id>`."
+            )
+        if str(disk_review.get("mode", "")) in ("isolated_command", "independent_session"):
+            raise FeatctlError(
+                "Cannot overwrite an independent Checker review with legacy --checker-approve; "
+                "use `featctl check <id>`."
+            )
+        history: list[dict[str, Any]] = []
+        if isinstance(disk_review.get("history"), list):
+            history = [item for item in disk_review["history"] if isinstance(item, dict)]
+        prior = round_history_entry(disk_review)
+        if prior is not None:
+            history.append(prior)
         checker_review: dict[str, Any] = {
             "schema_version": 2,
             "actor": actor,
@@ -508,7 +529,7 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             "checks_run": [],
             "findings": [],
             "reviewed_at": utc_now_iso(),
-            "history": disk_review.get("history", []) if isinstance(disk_review.get("history"), list) else [],
+            "history": history,
         }
         atomic_write_json(review_path, checker_review)
         before["checker_review_sha256"] = digest(review_path)
@@ -618,12 +639,52 @@ def cmd_ship(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         review_inputs=review_inputs_from_snapshot(current),
         fdir=fdir,
     )
+
+    # Recompute authoritative risk classification, protected invariants, and builder identity
+    # from git/outcome/config so tampering evidence-bundle.json cannot bypass ship gates.
+    outcome = parse_outcome(fdir / "outcome.md", expected_id=args.feature_id)
+    changed_committed = git_changed_files(root, base, include_working_tree=False)
+    effective_tier, _ = classify_risk(changed_committed, settings.risk_rules, outcome.declared_tier)
+    if bundle.get("risk_tier") != effective_tier:
+        raise FeatctlError(
+            f"Cannot ship {args.feature_id}: evidence-bundle.json risk_tier mismatch "
+            f"(bundle={bundle.get('risk_tier')}, actual={effective_tier}). Re-run `featctl bundle {args.feature_id}`."
+        )
+
+    touched_protected = [
+        f for f in changed_committed if matches_any(f, settings.verification.protected_invariant_paths)
+    ]
+    l4_raw = verification.get("l4_ci_tamper_check")
+    bundle_touched = (
+        l4_raw.get("protected_invariants_touched", [])
+        if isinstance(l4_raw, dict) and isinstance(l4_raw.get("protected_invariants_touched"), list)
+        else []
+    )
+    if sorted(str(x) for x in bundle_touched) != sorted(touched_protected):
+        raise FeatctlError(
+            f"Cannot ship {args.feature_id}: evidence-bundle.json protected_invariants_touched mismatch. "
+            f"Re-run `featctl bundle {args.feature_id}`."
+        )
+
+    if bundle.get("checker_review") != active_review:
+        raise FeatctlError(
+            f"Cannot ship {args.feature_id}: evidence-bundle.json checker_review does not match "
+            f"checker-review.json. Re-run `featctl bundle {args.feature_id}`."
+        )
+
+    live_builder_actor = git_actor(root)
+    if bundle.get("builder_actor") != live_builder_actor:
+        raise FeatctlError(
+            f"Cannot ship {args.feature_id}: evidence-bundle.json builder_actor mismatch. "
+            f"Re-run `featctl bundle {args.feature_id}`."
+        )
+
     blockers = evaluate_ship_gates(
-        bundle["risk_tier"],
+        effective_tier,
         bundle["preview"],
         verification,
         checker_review=active_review,
-        builder_actor=str(bundle.get("builder_actor", "")),
+        builder_actor=live_builder_actor,
         settings=settings,
     )
     if blockers:
