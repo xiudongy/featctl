@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -13,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from featctl.config import RiskTier, VerificationConfig, glob_match, matches_any
+from featctl.evidence import artifact_digest
 from featctl.outcome import InvariantItem
 
 MIN_SECRET_LEN = 8
@@ -37,6 +37,15 @@ class LayerResult:
     exit_code: int
     duration_ms: int
     details: dict[str, Any]
+
+    def payload(self) -> dict[str, Any]:
+        result: dict[str, Any] = {
+            "status": self.status, "exit_code": self.exit_code, "duration_ms": self.duration_ms,
+        }
+        for field in ("reason", "missing_env", "error"):
+            if field in self.details:
+                result[field] = self.details[field]
+        return result
 
 
 def run_shell_layer(
@@ -96,7 +105,7 @@ def run_shell_layer(
             try:
                 parsed = json.loads(last_line)
                 if isinstance(parsed, dict):
-                    details.update(parsed)
+                    details["report"] = parsed
             except json.JSONDecodeError:
                 pass
 
@@ -166,6 +175,32 @@ def build_invariant_matrix(
     }
 
 
+def _reported_checks(layer: LayerResult, fdir: Path | None) -> list[dict[str, str]]:
+    """Keep optional runner observations separate from the command exit status."""
+    rows = layer.details.get("report", {}).get("checks", [])
+    if not isinstance(rows, list):
+        return []  # Older runners use a numeric count.
+    checks = []
+    for row in rows:
+        if not isinstance(row, dict) or not all(
+            isinstance(row.get(k), str) and row[k].strip() for k in ("inv", "case", "status")
+        ):
+            checks.append({"inv": "?", "case": "invalid report", "status": "unknown"})
+            continue
+        check = {
+            k: row[k] for k in ("inv", "case", "status", "observed", "state", "artifact")
+            if isinstance(row.get(k), str)
+        }
+        if check["status"] not in ("pass", "fail", "skip", "skipped", "xfail", "pending"):
+            check["status"] = "unknown"
+        if check["status"] == "pass" and any(k in row and k not in check for k in ("observed", "state", "artifact")):
+            check["status"] = "unknown"
+        if check.get("artifact") and fdir:
+            check["sha256"] = artifact_digest(fdir, check["artifact"])
+        checks.append(check)
+    return checks
+
+
 def collect_visual_evidence(
     fdir: Path | None,
     changed_files: list[str],
@@ -180,7 +215,7 @@ def collect_visual_evidence(
 
     items: list[dict[str, Any]] = []
     artifacts_dir = (fdir / "artifacts") if fdir is not None else None
-    if artifacts_dir is not None and artifacts_dir.is_dir() and not artifacts_dir.is_symlink():
+    if fdir and artifacts_dir and artifacts_dir.is_dir() and not artifacts_dir.is_symlink():
         for path in sorted(artifacts_dir.rglob("*")):
             if not path.is_file() or path.is_symlink():
                 continue
@@ -191,13 +226,16 @@ def collect_visual_evidence(
                 kind = "video"
             else:
                 continue
-            raw = path.read_bytes()
+            size = path.stat().st_size
+            if size == 0:
+                continue
+            ref = path.relative_to(fdir).as_posix()
             items.append(
                 {
-                    "path": path.relative_to(fdir).as_posix(),
+                    "path": ref,
                     "kind": kind,
-                    "size_bytes": len(raw),
-                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "size_bytes": size,
+                    "sha256": artifact_digest(fdir, ref),
                 }
             )
 
@@ -249,15 +287,29 @@ def run_verification_funnel(
     l2 = run_shell_layer(l2_cmd, root, requires_env=cfg.l2_requires_env)
     l3 = run_shell_layer(cfg.l3_e2e_command, root, requires_env=cfg.l3_requires_env)
 
-    # Enforce mutation kill rate gate on Tier 2 / Tier 3 when reported by L3
-    l3_status = l3.status
-    l3_details = dict(l3.details)
-    kill_rate = l3_details.get("mutation_kill_rate")
-    if isinstance(kill_rate, (int, float)) and risk_tier in ("tier_2", "tier_3"):
-        if float(kill_rate) < cfg.mutation_min_kill_rate:
-            l3_status = "fail"
-            l3_details["mutation_gate_error"] = (
-                f"mutation_kill_rate {kill_rate:.2f} < minimum {cfg.mutation_min_kill_rate:.2f}"
+    layers = {
+        "l1_static_and_contracts": l1,
+        "l2_invariants_property_tests": l2,
+        "l3_e2e_and_mutation": l3,
+    }
+    verification = {key: layer.payload() for key, layer in layers.items()}
+    for key, layer in layers.items():
+        checks = _reported_checks(layer, fdir)
+        if checks:
+            verification[key]["checks"] = checks
+            if any(row["status"] == "fail" for row in checks):
+                verification[key]["status"] = "fail"
+    if l2_is_scoped:
+        verification["l2_invariants_property_tests"].update(scoped=True, matched_rules=l2_scoped_rules)
+
+    kill_rate = l3.details.get("report", {}).get("mutation_kill_rate")
+    if isinstance(kill_rate, (int, float)):
+        mutation = verification["l3_e2e_and_mutation"]
+        mutation["mutation_kill_rate"] = kill_rate
+        if risk_tier in ("tier_2", "tier_3") and not cfg.mutation_min_kill_rate <= kill_rate <= 1:
+            mutation["status"] = "fail"
+            mutation["mutation_gate_error"] = (
+                f"mutation_kill_rate {kill_rate:.2f} outside [{cfg.mutation_min_kill_rate:.2f}, 1]"
             )
 
     # L4: Transparent audit of protected invariant paths (no artificial CLI approval blocker)
@@ -268,33 +320,11 @@ def run_verification_funnel(
         "status": l4_status,
         "protected_invariants_touched": touched_invariants,
         "protected_invariants_untouched_by_builder": not touched_invariants,
-        "independent_checker_verified": distinct_checker,
+        "distinct_checker_actor": distinct_checker,
     }
-
-    l2_payload: dict[str, Any] = {
-        "status": l2.status,
-        "exit_code": l2.exit_code,
-        "duration_ms": l2.duration_ms,
-        **l2.details,
-    }
-    if l2_is_scoped:
-        l2_payload["scoped"] = True
-        l2_payload["matched_rules"] = l2_scoped_rules
 
     return {
-        "l1_static_and_contracts": {
-            "status": l1.status,
-            "exit_code": l1.exit_code,
-            "duration_ms": l1.duration_ms,
-            **l1.details,
-        },
-        "l2_invariants_property_tests": l2_payload,
-        "l3_e2e_and_mutation": {
-            "status": l3_status,
-            "exit_code": l3.exit_code,
-            "duration_ms": l3.duration_ms,
-            **l3_details,
-        },
+        **verification,
         "l4_ci_tamper_check": l4_details,
         "invariant_matrix": build_invariant_matrix(root, invariant_items, changed_files),
         "visual_evidence": collect_visual_evidence(

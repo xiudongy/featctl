@@ -23,6 +23,9 @@ OUTCOME_TEMPLATE = """\
 
 ## Non-Goals
 - Explicitly list what this feature will not change.
+
+## Verification
+- [INV-01] Describe the failure, how to trigger it and the independent observation that decides success.
 """
 
 _TIER_RE = re.compile(r"tier\s*[_\-\s]?(1|2|3)", re.IGNORECASE)
@@ -49,6 +52,7 @@ class OutcomeDoc:
     invariants: tuple[str, ...]
     non_goals: tuple[str, ...]
     invariant_items: tuple[InvariantItem, ...] = ()
+    verification: tuple[str, ...] = ()
 
 
 def _normalize_section(heading: str) -> str:
@@ -57,6 +61,8 @@ def _normalize_section(heading: str) -> str:
         return "outcome"
     if lower.startswith("invariant"):
         return "invariants"
+    if lower.startswith("verification"):
+        return "verification"
     if lower.startswith("non-goal") or lower.startswith("non goal"):
         return "non_goals"
     return ""
@@ -93,7 +99,7 @@ def parse_outcome(path: Path, expected_id: str | None = None) -> OutcomeDoc:
     title_line = ""
     declared_tier: RiskTier = "tier_1"
     rollout_line = ""
-    sections: dict[str, list[str]] = {"outcome": [], "invariants": [], "non_goals": []}
+    sections: dict[str, list[str]] = {"outcome": [], "invariants": [], "non_goals": [], "verification": []}
     current_section = ""
 
     for line in lines:
@@ -132,6 +138,8 @@ def parse_outcome(path: Path, expected_id: str | None = None) -> OutcomeDoc:
         fid = expected_id or "FEAT"
         title = title_line
 
+    if expected_id and fid != expected_id:
+        raise FeatctlError(f"Outcome feature {fid!r} does not match {expected_id!r}.")
     if not sections["outcome"]:
         raise FeatctlError(
             "outcome.md must contain at least one item under '## Outcome'. "
@@ -157,6 +165,7 @@ def parse_outcome(path: Path, expected_id: str | None = None) -> OutcomeDoc:
         invariants=tuple(sections["invariants"]),
         non_goals=tuple(sections["non_goals"]),
         invariant_items=invariant_items,
+        verification=tuple(sections["verification"]),
     )
 
 

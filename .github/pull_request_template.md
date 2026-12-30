@@ -1,10 +1,11 @@
-## Summary
+## Outcome and boundaries
 
-<!-- Generated or verified via `featctl ship <id>` -->
+<!-- Describe the observable change and behavior that must remain intact. -->
 
-## Verification Checklist
+## Verification and evidence
 
-- [ ] `outcome.md` reviewed (Outcomes, Invariants, Non-Goals)
-- [ ] Ephemeral Live Preview verified (required for Tier 2 / Tier 3)
-- [ ] `featctl bundle <id>` passed all configured L1–L4 layers
-- [ ] Rollout Feature Flag & rollback command documented
+<!-- Which failure would the check expose? Include the oracle, observations and report links. -->
+
+## Gaps and rollout
+
+<!-- Identify pending CI, untested boundaries and rollback steps where applicable. -->

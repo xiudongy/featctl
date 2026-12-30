@@ -1,7 +1,7 @@
-"""featctl: Outcome & Preview-First, risk-tiered Feature Delivery Harness."""
+"""featctl: Verification-First, risk-tiered Feature Delivery Harness."""
 
 __all__ = ["FeatctlError", "__version__"]
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 
 class FeatctlError(Exception):

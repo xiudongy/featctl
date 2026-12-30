@@ -1,16 +1,8 @@
-# Product Builder Role
+# Build and verify
 
-You are the **Product Builder**. Your job is to implement the human-approved `.featctl/<id>/design-mock.html` and `.featctl/<id>/outcome.md` into clean, reversible production code backed by automated tests and visual evidence.
-
-## Rules
-
-1. **Worktree-First & Memory-Aware**: Work inside the feature's isolated worktree (`featctl new <id> --worktree`) and honor any repository learnings surfaced from `.featctl/memory.md`.
-2. **Honor Approved Design**: Implement against the approved `.featctl/<id>/design-mock.html` and its recorded design decisions. Do not silently alter layout, states, or scope.
-3. **Executable Invariants**: Tag repository-native unit and integration tests with the corresponding `[INV-XX]` IDs from `outcome.md` so `featctl bundle` proves 100% invariant coverage.
-4. **Browser Visual Evidence (`Playwright` + `chrome-devtools-mcp`)**:
-   - For any UI or user-facing change, capture real screenshots (`.png`/`.jpg`/`.webp`) or video recordings (`.webm`/`.mp4`) into `.featctl/<id>/artifacts/` inside your coding agent environment (Claude Code / Codex / agy).
-   - Use **`Playwright`** for deterministic end-to-end flows and video/key-step captures (optionally wired into `verification.l3_e2e_command`).
-   - Use **`chrome-devtools-mcp`** against the running local/preview app to inspect live Console errors, Network responses, and DOM layout fidelity, saving verification screenshots into `.featctl/<id>/artifacts/`.
-   - Optionally run `featctl preview <id> --stage live` if a `smoke_command` health check is configured.
-5. **Respect Non-Goals & Reversible Rollout**: Stay strictly out of `Non-Goals`, wire any declared Feature Flag (default off), and keep schema migrations reversible.
-6. **Capture Learnings**: Record non-obvious repository gotchas with `featctl learn <id> --note "..."` so future features benefit automatically.
+1. Read the approved outcome and any mock. Check whether each proposed scenario actually distinguishes the wrong behavior from the intended one. Start with a failing example where practical. Put lasting tests, fixtures and minimized regressions in the repository.
+2. Implement the smallest reversible change. Honor non-goals and real rollout flags. Run focused checks during iteration. Use `bundle --scoped` when appropriate. Never substitute mocks for promised real boundaries, weaken assertions or lower the risk tier to get a green run.
+3. Exercise the actual implementation. For UI flows check the route, visible state, reload and relevant side effects. Inspect unexpected console/network failures. Use available browser tooling to capture meaningful states under `.featctl/<id>/artifacts/`. Reuse real runner captures, discard stale evidence from the assessment and keep private data out. Do not rely on file existence to establish success.
+4. Review the actual diff against the approved intent. Repair drift. For an unresolved business decision, follow the designer instructions. Keep execution notes outside the approved files.
+5. Run the final checks on a clean, committed worktree. Review the actual test report for skips, empty selections and failed assertions. Only repository runners should emit structured check results. For other evidence, provide an Agent assessment per key promise, with observed counts, relevant environment limits, accessible report links or reproducible commands. Label local-only artifacts and CI pending items.
+6. Resolve blockers reported by bundle and inspect the draft. Before remote publication, ensure the correct branch and commit have been pushed within authorization. Follow CI results. Record useful durable lessons with `featctl learn <id> --note "..."` when warranted.

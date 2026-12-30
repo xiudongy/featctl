@@ -138,6 +138,8 @@ class TestV03Features(unittest.TestCase):
             root = Path(tmp)
             self._init_repo(root)
             _run_cli(root, ["init", "--forge", "local"])
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "configure featctl")
             _git(root, "checkout", "-b", "feat/inv")
 
             fdir = root / ".featctl/FEAT-INV"
@@ -190,6 +192,8 @@ class TestV03Features(unittest.TestCase):
             root = Path(tmp)
             self._init_repo(root)
             _run_cli(root, ["init", "--forge", "local"])
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "configure featctl")
             _git(root, "checkout", "-b", "feat/smoke")
             _run_cli(root, ["new", "FEAT-SMK", "--flag", "MY_NEW_FLAG"])
 
@@ -235,6 +239,8 @@ class TestV03Features(unittest.TestCase):
             )
             (root / ".featctl.toml").write_text(cfg, encoding="utf-8")
 
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "configure featctl")
             _git(root, "checkout", "-b", "feat/env")
             (root / "src/api").mkdir(parents=True)
             (root / "src/api/handler.py").write_text("def handle(): return 200\n", encoding="utf-8")

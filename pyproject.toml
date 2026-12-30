@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "featctl"
-version = "0.4.0"
-description = "An Outcome & Preview-First, risk-tiered Feature Delivery Harness and /featctl Skill Pack for AI coding agents."
+version = "0.5.0"
+description = "An Verification-First, risk-tiered Feature Delivery Harness and /featctl Skill Pack for AI coding agents."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
