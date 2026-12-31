@@ -1,6 +1,6 @@
 # featctl
 
-[English](README.md) · [技术设计](docs/TECH-DESIGN.zh-CN.md) · [v0.5 设计方案](docs/featctl-v0.5.zh-CN.md)
+[English](README.md) · [技术设计](docs/TECH-DESIGN.zh-CN.md)
 
 **先对齐目标，再动手写代码，换人独立把关，带着证据发 Draft PR。**
 
@@ -96,9 +96,6 @@ AI 会先在 `.featctl/EXPORT-7/outcome.md` 里写一份简短的验收清单给
 
 **能不能强制要求「独立审查必须通过」才能发 PR？**
 默认情况下，只要审查打回（提出修改意见）就会阻止发布。如果你想更严格，要求每次发 Draft PR 前必须拿到审查通过，可以在 `.featctl.toml` 的 `[checker]` 下把 `enforce = true` 打开。
-
-**从 v0.4 升级会不兼容吗？**
-原来的 `.featctl.toml` 和进行中的审批都能沿用，只需重新生成旧任务的验收包（bundle）即可。
 
 ## 想看技术细节或参与开发？
 

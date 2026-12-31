@@ -1,6 +1,6 @@
 # featctl
 
-[中文](README.zh-CN.md) · [Technical Design](docs/TECH-DESIGN.md) · [v0.5 Design Rationale (中文)](docs/featctl-v0.5.zh-CN.md)
+[中文](README.zh-CN.md) · [Technical Design](docs/TECH-DESIGN.md)
 
 **Agree on the goal first. Build cleanly. Get an independent review. Open a Draft PR with proof.**
 
@@ -96,9 +96,6 @@ Run `uv tool install --force git+https://github.com/xiudongy/featctl.git`, then 
 
 **Can I require independent review approval before opening any Draft PR?**
 By default, an active rejection always blocks publishing. If you want to make a passing review strictly required before every Draft PR, set `enforce = true` under `[checker]` in `.featctl.toml`.
-
-**Upgrading from v0.4?**
-Your existing `.featctl.toml` and in-flight approvals keep working; just regenerate any old bundles.
 
 ## For developers & contributors
 
