@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Protocol
 
 from featctl import FeatctlError
 from featctl.bundle import atomic_write_json, utc_now_iso
+from featctl.config import matches_any
+
+_MIGRATION_PREFIX_RE = re.compile(r"^(\d+)[_-]")
 
 
 def run_git(root: Path, *args: str) -> str:
@@ -98,6 +102,168 @@ def verify_remote(root: Path, branch: str, base: str, head: str, merge_base: str
     target = remote.get(f"refs/heads/{remote_base}")
     if not target or run_git(root, "merge-base", target, head) != merge_base:
         raise FeatctlError(f"Target origin/{remote_base} changed. Fetch and re-run bundle.")
+
+
+def git_resolve_fresh_base(
+    root: Path,
+    base_ref: str,
+    *,
+    fetch: bool = True,
+    timeout_sec: int = 15,
+) -> tuple[str, dict[str, Any]]:
+    """Resolve the freshest start ref for a new worktree, optionally fetching origin/<base>."""
+    info: dict[str, Any] = {
+        "requested_base": base_ref,
+        "resolved_base": base_ref,
+        "fetched": False,
+    }
+    if not fetch:
+        return base_ref, info
+
+    has_origin = (
+        subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+    if not has_origin:
+        return base_ref, info
+
+    remote_branch = normalize_remote_ref(base_ref)
+    try:
+        proc = subprocess.run(
+            ["git", "fetch", "--quiet", "origin", remote_branch],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        info["warning"] = (
+            f"Timed out fetching origin/{remote_branch}; branching from local '{base_ref}' which may be stale."
+        )
+        return base_ref, info
+
+    if proc.returncode == 0:
+        remote_ref = f"origin/{remote_branch}"
+        has_ref = (
+            subprocess.run(
+                ["git", "rev-parse", "--verify", "--quiet", remote_ref],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            ).returncode
+            == 0
+        )
+        if has_ref:
+            info["fetched"] = True
+            info["resolved_base"] = remote_ref
+            return remote_ref, info
+    else:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()[:1]
+        reason = f" ({detail[0]})" if detail else ""
+        info["warning"] = (
+            f"Could not fetch origin/{remote_branch}{reason}; branching from local '{base_ref}' which may be stale."
+        )
+    return base_ref, info
+
+
+def git_check_merge_and_migrations(
+    root: Path,
+    *,
+    base_ref: str,
+    head_sha: str,
+    changed_files: list[str],
+    migration_paths: tuple[str, ...],
+) -> dict[str, Any]:
+    """Read-only check for merge conflicts (via git merge-tree) and duplicate migration prefixes."""
+    target_ref = base_ref
+    remote_candidate = f"origin/{normalize_remote_ref(base_ref)}"
+    if (
+        base_ref != remote_candidate
+        and subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", remote_candidate],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    ):
+        target_ref = remote_candidate
+
+    proc = subprocess.run(
+        ["git", "merge-tree", "--write-tree", "--name-only", target_ref, head_sha],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    result: dict[str, Any] = {
+        "target_ref": target_ref,
+        "status": "pass",
+        "conflict_files": [],
+        "migration_collisions": [],
+    }
+
+    tree_sha = ""
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if lines and re.fullmatch(r"[0-9a-f]{40}", lines[0]):
+        tree_sha = lines[0]
+
+    if proc.returncode != 0:
+        # With --write-tree --name-only, lines after tree SHA up to blank/CONFLICT messages list conflicted files.
+        conflicts: list[str] = []
+        for raw_line in proc.stdout.splitlines()[1:]:
+            stripped = raw_line.strip()
+            if not stripped:
+                break
+            if stripped.startswith("CONFLICT"):
+                continue
+            conflicts.append(stripped)
+        if not conflicts and "unknown option" in (proc.stderr or "").lower():
+            result["status"] = "skipped"
+            result["reason"] = "git merge-tree --write-tree unavailable"
+            return result
+        result["status"] = "fail"
+        result["conflict_files"] = sorted(set(conflicts))
+    elif tree_sha:
+        # Inspect merged tree for duplicate numeric migration prefixes in the same directory.
+        ls_proc = subprocess.run(
+            ["git", "ls-tree", "-r", "--name-only", tree_sha],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if ls_proc.returncode == 0 and migration_paths:
+            changed_set = set(changed_files)
+            by_dir_prefix: dict[tuple[str, str], list[str]] = {}
+            for path_str in ls_proc.stdout.splitlines():
+                rel = path_str.strip()
+                if not rel or not matches_any(rel, migration_paths):
+                    continue
+                p = Path(rel)
+                m = _MIGRATION_PREFIX_RE.match(p.name)
+                if not m:
+                    continue
+                key = (p.parent.as_posix(), m.group(1))
+                by_dir_prefix.setdefault(key, []).append(rel)
+            collisions = [
+                {"directory": directory, "prefix": prefix, "files": sorted(files)}
+                for (directory, prefix), files in sorted(by_dir_prefix.items())
+                if len(files) > 1 and any(f in changed_set for f in files)
+            ]
+            if collisions:
+                result["status"] = "fail"
+                result["migration_collisions"] = collisions
+
+    return result
 
 
 def git_create_worktree(
