@@ -1,14 +1,40 @@
 # featctl
 
-[中文](README.zh-CN.md) · [Technical design](docs/TECH-DESIGN.md) · [v0.5 design rationale (中文)](docs/featctl-v0.5.zh-CN.md)
+[中文](README.zh-CN.md) · [Technical Design](docs/TECH-DESIGN.md) · [v0.5 Design Rationale (中文)](docs/featctl-v0.5.zh-CN.md)
 
-**Define success. Design verification. Build cleanly. Audit independently. Ship with evidence.**
+**Agree on the goal first. Build cleanly. Get an independent review. Open a Draft PR with proof.**
 
-featctl pairs a seven-command Python CLI (`v0.8.0`) with a Skill for Claude Code, Codex and Antigravity. The Skill separates Designer, Builder, and Independent Checker into clean contexts: Designer aligns the outcome and verification plan with the human; Builder implements from the approved contract (ideally in a fresh session/subagent); and an independent Checker audits the committed diff without seeing the Builder's rationale. Publishing creates a Draft PR with commit-bound evidence and never auto-merges.
+**featctl** gives your coding agent (Claude Code, Codex, or Antigravity) a dependable way to ship features — so you stop babysitting AI edits, catching hidden bugs late, or discovering merge conflicts right when you open a PR.
 
-## Start
+## Why use featctl?
 
-Requirements are Python 3.12+, Git (2.38+ recommended for `merge-tree` preflight), Bash and macOS or Linux. There are no third-party runtime dependencies. Remote publication requires authenticated `gh` or `glab` and an `origin` remote.
+When you ask an AI agent to build a feature directly, four things tend to go wrong:
+
+1. **It builds the wrong thing.** The agent jumps straight into code and touches 30 files before you both agree on what "done" means.
+2. **It grades its own homework.** The same session that wrote the code reviews it too, rationalizing away edge cases and subtle bugs.
+3. **"Tests passed" isn't proof.** It's hard to tell whether real tests ran or which requirements were actually verified.
+4. **Last-minute merge surprises.** You only find out the branch was stale — or collided with someone else's database migration — after pushing.
+
+**featctl** solves this with a simple four-step workflow where you stay in control of the decisions, and the agent handles the heavy lifting.
+
+## How it works
+
+You only need to step in twice: once to approve the plan, and once to review the final Draft PR.
+
+1. **Align on what "done" looks like**
+   Start a conversation with `/featctl <TASK-ID>` and describe what you want. Before editing any code, the agent writes a short, plain-language checklist (what should work, what must never break, what is out of scope, and how to verify it — plus an optional UI mockup for visual changes). **Nothing gets coded until you say go.**
+2. **Build from a clean, up-to-date workspace**
+   Once you approve, the agent automatically starts from the latest main branch in a clean isolated folder so it won't disturb your current work, writes the code, and adds tests tied to your checklist.
+3. **Get a truly independent review**
+   Before publishing, featctl hands the code changes and checklist to a **fresh reviewer** that has never seen the build conversation and can't read the builder's excuses. If it finds a bug, it sends the work back for fixes; follow-up rounds only re-check what changed, saving both time and tokens.
+4. **Pre-check and open a Draft PR**
+   featctl runs your project's tests, checks ahead of time for merge conflicts and duplicate database migration numbers, and opens a **Draft PR** summarizing every requirement's test result, screenshots (if UI changed), and review status. **It never merges automatically.**
+
+## Get started in 3 minutes
+
+### 1. Install and initialize your project
+
+Requires macOS or Linux, Python 3.12+, and Git (2.38+ recommended). To publish Draft PRs remotely, sign in with `gh` (GitHub) or `glab` (GitLab).
 
 ```bash
 uv tool install git+https://github.com/xiudongy/featctl.git
@@ -16,9 +42,27 @@ cd /path/to/your/project
 featctl init --runtime codex --forge github
 ```
 
-Choose `claude`, `codex` or `antigravity`. Use `--forge local` for an offline draft receipt. Edit the generated `.featctl.toml` to configure your repository's verification commands (`l1_command`, `l2_command`, `l3_e2e_command`, `scoped_test_map`, `migration_paths`). Review and commit the setup files before branching. After an upgrade, repeat `init --runtime …` to refresh the installed Skill; omit `--force` to keep your configuration.
+- Replace `codex` with `claude` or `antigravity`, depending on the tool you use.
+- Want to try everything offline first? Use `--forge local`.
 
-Ask the agent to use `/featctl EXPORT-7` with the intended outcome. It writes a short `.featctl/EXPORT-7/outcome.md` and discusses the behavior and evidence with you. A UI mock (`design-mock.html`) is optional. An API change can use Markdown alone.
+### 2. Add your project's test command
+
+Open the generated `.featctl.toml`, add the command your repo already uses to run tests, and commit the setup files:
+
+```toml
+[verification]
+l1_command = "pytest"   # or "npm test", "go test ./...", etc.
+```
+
+*(If you skip configuring tests for now, featctl still works — and will clearly warn you on non-trivial changes that no automated tests were configured.)*
+
+### 3. Ask your agent to build a feature
+
+In your AI coding tool, just type something like:
+
+> `/featctl EXPORT-7 Make timed-out exports safely retry after a worker restart, without delivering duplicate data.`
+
+The agent starts by drafting a short plan in `.featctl/EXPORT-7/outcome.md`:
 
 ```markdown
 # EXPORT-7: Retry exports
@@ -32,31 +76,34 @@ Ask the agent to use `/featctl EXPORT-7` with the intended outcome. It writes a 
 - [INV-01] Drop the first acknowledgement and replay. Expect one accepted event at the controlled receiver even after multiple attempts.
 ```
 
-## CLI workflow for agents
+Read it over, tell the agent what to adjust (or say "looks good, go ahead"), and let it take care of building, testing, independent review, and opening the Draft PR.
 
-```bash
-featctl new EXPORT-7 --tier 2 --worktree   # fetches origin/<base> (or --no-fetch) and persists base-ref
-# Complete outcome.md and obtain explicit human confirmation before recording approval.
-featctl preview EXPORT-7 --stage design --approve
-# Implement in a clean Builder context, tag new tests with [INV-xx], and commit on a clean worktree.
-featctl check EXPORT-7                     # run [checker].command in a detached worktree at HEAD
-# Or without [checker].command: emit a Builder-rationale-free pack for a fresh Checker session:
-# featctl check EXPORT-7 --pack
-# featctl check EXPORT-7 --result-file verdict.json --pack-sha <sha>
-# Push the verified branch before remote publication.
-featctl bundle EXPORT-7 --explain --summary "Receiver accepted once. Reload pending CI."
-featctl ship EXPORT-7 --dry-run
-featctl ship EXPORT-7
-featctl learn EXPORT-7 --note "Use receiver acceptance counts, not send attempts."
-```
+## What you get out of the box
 
-- `new --worktree` fetches `origin/<base>` by default (graceful offline warning fallback; `--no-fetch` opts out) and persists `.featctl/<id>/base-ref` so `check`, `bundle`, and `ship` all diff and validate against the same base.
-- `check` separates Builder and Checker cleanly: it builds an idempotent, Builder-rationale-free review pack (`checker-pack.json`, `checker-diff.patch`, `checker-prompt.md`), automatically emits `checker-incremental.patch` + `prior_findings` on follow-up rounds after `request_changes`, optionally runs `[checker].command` in a temporary read-only detached git worktree at `HEAD`, and binds verdicts to `HEAD` (auto-marking old reviews `stale` after new commits). Active or same-HEAD `request_changes` always blocks `ship`; set `[checker] enforce = true` if you want local `ship` to require Checker approval before opening a Draft PR.
-- `preview --stage live` can run a configured smoke check. Live approval cannot replace a new design approval.
-- `bundle` runs L1–L4 verification, merges test `[INV-xx]` references with passing Checker probes in the invariant coverage matrix, surfaces explicit `warnings` when Tier 2/3 verification is unconfigured or 0% covered, and runs read-only `merge_preflight` (`git merge-tree -z` conflict detection + branch-introduced duplicate numeric migration prefix check supporting `.up`/`.down` pairs, Unicode paths, and SHA-1/SHA-256 repos). Use `bundle --scoped` for fast iteration, then re-run from a clean final commit and inspect `ready_to_ship`, `blockers`, and `warnings`.
-- `ship` rechecks local inputs, attachments, and `merge_preflight`. Actual remote publication also checks the pushed branch and target on `origin`. A draft can start CI; it does not certify business acceptance.
-- v0.4 users can keep their TOML and in-flight approvals. Rebuild old bundles. Legacy approvals are labeled until the next design confirmation.
+- **Clear agreement before coding** — No more surprise rewrites; meaningful changes require your explicit sign-off on the goal first.
+- **No self-grading** — Code is reviewed in isolation without the builder's narrative. Any unresolved rejection blocks publishing.
+- **Fewer merge headaches** — New work starts from the latest remote branch, and pre-flight checks catch merge conflicts and duplicate migration numbers before a PR is opened.
+- **Readable proof on every PR** — Each Draft PR clearly shows what was verified, what wasn't configured, and what the independent reviewer concluded.
+- **You always control the merge button** — featctl only creates Draft PRs and is hard-wired to never auto-merge.
 
-See the [technical design](docs/TECH-DESIGN.md) and [verification guide](featctl/skill/references/verification.md). Run `python3 -m unittest discover -s tests -v` locally. See [Contributing](CONTRIBUTING.md) for lint and type checks.
+## FAQ
+
+**Do I have to memorize CLI commands?**
+No. After running `featctl init` once in your repo, you just talk to your agent with `/featctl ...`. The agent runs the underlying CLI commands automatically.
+
+**How do I upgrade to a newer version?**
+Run `uv tool install --force git+https://github.com/xiudongy/featctl.git`, then run `featctl init --runtime <your-tool>` inside your repo to refresh the Skill. Omitting `--force` on `init` keeps your existing `.featctl.toml`.
+
+**Can I require independent review approval before opening any Draft PR?**
+By default, an active rejection always blocks publishing. If you want to make a passing review strictly required before every Draft PR, set `enforce = true` under `[checker]` in `.featctl.toml`.
+
+**Upgrading from v0.4?**
+Your existing `.featctl.toml` and in-flight approvals keep working; just regenerate any old bundles.
+
+## For developers & contributors
+
+- Full CLI reference, gate rules, and architecture: [Technical Design](docs/TECH-DESIGN.md) and [Verification Guide](featctl/skill/references/verification.md).
+- Run tests locally: `python3 -m unittest discover -s tests -v`.
+- Lint, type checks, and contribution guidelines: [Contributing](CONTRIBUTING.md).
 
 [MIT License](LICENSE)

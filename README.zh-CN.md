@@ -2,13 +2,39 @@
 
 [English](README.md) · [技术设计](docs/TECH-DESIGN.zh-CN.md) · [v0.5 设计方案](docs/featctl-v0.5.zh-CN.md)
 
-**Define success. Design verification. Build cleanly. Audit independently. Ship with evidence.**
+**先对齐目标，再动手写代码，换人独立把关，带着证据发 Draft PR。**
 
-featctl 为 Claude Code、Codex 和 Antigravity 提供七条 CLI 命令（`v0.8.0`）和一套 Skill。Skill 在上下文层面分离 Designer、Builder 与独立 Checker：Designer 与人对齐业务目标和验证方案，Builder 推荐在干净会话/子 Agent 中严格按契约实现，独立的 Checker 在看不到 Builder 自述理由的环境中对实际提交做对抗式审计。CLI 把验证结果、基线预检与审计结论绑定到精确提交，发布 Draft PR，永不自动合并。
+**featctl** 为 Claude Code、Codex 和 Antigravity 提供一套省心的功能开发流程——让你不再担心 AI 理解错需求、自己审自己漏掉 Bug、嘴上说测过了却没证据，或者发 PR 时才发现一堆冲突。
 
-## 开始使用
+## 为什么需要 featctl？
 
-需要 Python 3.12+、Git（推荐 2.38+ 以支持 `merge-tree` 预检）、Bash 和 macOS 或 Linux。运行时零第三方依赖。远端发布需要 `origin` 及已登录的 `gh` 或 `glab`。
+直接让 AI 写一个新功能，经常会遇到这四个头疼的问题：
+
+1. **越写越偏**：还没对齐「做到什么算完成」，AI 就一口气改了几十个文件，最后发现不是你想要的。
+2. **自己给自己打满分**：写代码和查代码是同一个上下文，AI 很容易顺着刚才的思路自圆其说，放过明显的边界漏洞。
+3. **口头说「测试通过」**：看不到到底跑了哪些测试、每条需求是不是真的验证过。
+4. **发 PR 才炸雷**：推上去才发现分支拉旧了有一堆冲突，或者和主干撞了数据库迁移编号。
+
+**featctl** 把这件事拆成清晰的四步：你只需要在关键节点拍板，其余的建分支、写代码、独立挑刺、跑测试和提 Draft PR，全部交给它有序完成。
+
+## 实际用起来是什么体验？
+
+一次完整开发，你只需要介入两次——**开工前确认需求，完工后看 Draft PR**。
+
+1. **先用大白话对齐验收标准**
+   在 AI 对话里输入 `/featctl <任务编号>` 和你的想法。AI 不会立刻改代码，而是先写一份很短的需求与验收清单（写明想要什么结果、哪些底线不能破、这次不做哪些事、打算怎么验证；如果涉及页面，还会先给你看一份界面草图）。**只有你明确说「可以」，它才开始写代码。**
+2. **从最新代码干净开工**
+   你确认后，AI 会自动同步最新主分支，并在独立的工作目录里写代码和补测试，不会弄乱你当前手头的改动。
+3. **换一个「局外人」独立挑刺**
+   代码写完后，featctl 会把最终改动和验收清单交给一个**全新的独立审查者**。它看不到写代码时的聊天记录，也不听 AI 的自我辩解，专门按需求找漏洞和边界问题。如果被打回修改，下一轮只复查新改的部分，省时间也省 Token。
+4. **自动体检，发出带证据的 Draft PR**
+   发 PR 前会自动跑你项目的测试，并提前检查有没有合并冲突、数据库迁移有没有重号。一切通过后只创建一个 **Draft PR（草稿）**，把每条需求的验证情况、页面截图和审查结论整理好。**它永远不会偷偷帮你合并。**
+
+## 3 分钟上手
+
+### 1. 安装并初始化项目（只需做一次）
+
+需要 macOS 或 Linux、Python 3.12+ 和 Git（建议 2.38+）。如果需要自动发远程 PR，本机登录好 `gh`（GitHub）或 `glab`（GitLab）即可。
 
 ```bash
 uv tool install git+https://github.com/xiudongy/featctl.git
@@ -16,9 +42,27 @@ cd /path/to/your/project
 featctl init --runtime codex --forge github
 ```
 
-Runtime 可选 `claude`、`codex`、`antigravity`。离线演练使用 `--forge local`。在生成的 `.featctl.toml` 中填入项目已有的验证命令（`l1_command`、`l2_command`、`l3_e2e_command`、`scoped_test_map`、`migration_paths`）。检查并提交初始化文件后再开分支。升级后再次执行 `init --runtime …` 刷新 Skill，省略 `--force` 即可保留现有配置。
+- `--runtime` 换成你正在用的工具：`claude`、`codex` 或 `antigravity`。
+- 想先在本地试用、不连 GitHub/GitLab？把 `--forge github` 换成 `--forge local`。
 
-给 Agent 一段业务目标并要求使用 `/featctl EXPORT-7`。Agent 会在 `.featctl/EXPORT-7/outcome.md` 写下成功条件和验证办法。只有需要讨论交互时才制作 Mock（`design-mock.html`），纯后端可以只用 Markdown。
+### 2. 告诉 featctl 怎么跑你的测试
+
+打开项目根目录生成的 `.featctl.toml`，填上你平时跑测试的命令，然后提交初始化文件：
+
+```toml
+[verification]
+l1_command = "pytest"   # 或者 "npm test"、"go test ./..." 等
+```
+
+*（暂时不配测试命令也能用；遇到中大型改动时，featctl 会在结果里明确提醒你「还没配置自动化测试」。）*
+
+### 3. 在 AI 对话里直接开始
+
+就像平时提需求一样，在对话里告诉 AI：
+
+> `/featctl EXPORT-7 让导出任务超时重启后能安全重试，且接收方不会重复收到同一条数据`
+
+AI 会先在 `.featctl/EXPORT-7/outcome.md` 里写一份简短的验收清单给你确认：
 
 ```markdown
 # EXPORT-7: 导出重试
@@ -32,31 +76,34 @@ Runtime 可选 `claude`、`codex`、`antigravity`。离线演练使用 `--forge 
 - [INV-01] 首次接受后丢弃响应，重启并重放。允许多次发送，可控接收端最终只接受一次。
 ```
 
-## Agent 使用的命令
+你看一遍，有偏差就让它改；觉得没问题就回复「可以，开始做」。后面的实现、测试、独立审查和发 Draft PR，AI 会按流程自动完成。
 
-```bash
-featctl new EXPORT-7 --tier 2 --worktree   # 自动拉取 origin/<base>（可 --no-fetch）并持久化 base-ref
-# 完成 outcome.md，获得人明确确认后才记录审批
-featctl preview EXPORT-7 --stage design --approve
-# 在干净 Builder 上下文中实现，新增测试标注 [INV-xx]，并在干净工作区提交
-featctl check EXPORT-7                     # 若配置了 [checker].command，在临时 detached worktree 中隔离执行 Checker
-# 若使用独立 Checker 会话/子 Agent：先生成不含 Builder 理由的审计包，再由独立 Checker 记录结论：
-# featctl check EXPORT-7 --pack
-# featctl check EXPORT-7 --result-file verdict.json --pack-sha <sha>
-# 远端发布前推送已验证分支
-featctl bundle EXPORT-7 --explain --summary "接收端接受一次，Reload 等待 CI。"
-featctl ship EXPORT-7 --dry-run
-featctl ship EXPORT-7
-featctl learn EXPORT-7 --note "按接收端接受次数验收，区分发送尝试次数。"
-```
+## 日常最省心的几个细节
 
-- `new --worktree` 默认自动 `fetch origin/<base>` 从最新远端基线切分支（离线自动降级并告警，可用 `--no-fetch` 关闭），并把解析出的基线持久化到 `.featctl/<id>/base-ref`，确保后续 `check`、`bundle`、`ship` 全程对齐同一基线。
-- `check` 实现 Builder/Checker 独立分离：生成幂等、不含 Builder 自述理由和 `agent_summary` 的审计包（`checker-pack.json`、`checker-diff.patch`、`checker-prompt.md`）；存在上轮 `request_changes` 时自动附带增量 diff（`checker-incremental.patch`）与 `prior_findings`；支持在临时只读 detached worktree 中运行 `[checker].command`，并将结论绑定到精确 `HEAD`（新提交后自动标为 `stale`）。当前提交的 `request_changes`（含同 `HEAD` 重复打包或删包）始终阻断 `ship`；仅在显式配置 `[checker] enforce = true` 时才要求本地 Checker 通过后再发 Draft PR。
-- `preview --stage live` 可以执行 smoke check。新设计审批不能由 Live Approval 代替。
-- `bundle` 执行 L1–L4 验证，将测试 `[INV-xx]` 引用与 Checker 通过的探针统一汇入不变量覆盖矩阵，对 Tier 2/3 未配置验证命令或 0% 覆盖输出显式 `warnings`，并执行只读 `merge_preflight`（`git merge-tree -z` 合并冲突预检 + 分支新增迁移重复序号检测，兼容 `.up`/`.down` 成对迁移、非 ASCII 路径及 SHA-1/SHA-256 仓库）。开发期可用 `bundle --scoped`，最终在干净工作区重新 bundle 并检查 `ready_to_ship`、`blockers` 与 `warnings`。
-- `ship` 复查本地输入、附件和 `merge_preflight`；实际远端发布还会核对 `origin` 上已推送的分支与目标基线。Draft 可以触发 CI，关键场景待验证时不能宣称验收完成。
-- 从 v0.4 升级可沿用 TOML 和在途审批，旧 bundle 需要重新生成。旧审批标注为 legacy，下一次设计确认时升级。
+- **先对齐再动工**：大改动必须先经过你确认验收标准，避免写完大返工。
+- **杜绝「自己夸自己」**：审查者独立于写代码的上下文；只要审查提出问题未解决，就无法发布 PR。
+- **提前避开合并坑**：默认从最新远端主干拉分支；发 PR 前提前检测合并冲突和数据库迁移编号重号。
+- **PR 一目了然**：自动附上每条需求的验证覆盖情况、缺少测试的提醒和审查结论，审 PR 更快。
+- **合并权永远在你手里**：硬性禁止自动合并，只发 Draft PR 供你和团队把关。
 
-详见[技术设计](docs/TECH-DESIGN.zh-CN.md)与[验证方法指南](featctl/skill/references/verification.md)。本地运行 `python3 -m unittest discover -s tests -v`，其他开发检查见 [Contributing](CONTRIBUTING.md)。
+## 常见问题
+
+**我需要自己记那些 `featctl` 命令吗？**
+不需要。你在项目里执行一次 `featctl init` 之后，平时只需要在 AI 对话里用 `/featctl ...` 沟通即可，底层命令全由 AI 自动调用。
+
+**以后怎么升级？**
+运行 `uv tool install --force git+https://github.com/xiudongy/featctl.git` 升级工具，然后在项目目录再跑一次 `featctl init --runtime <你的工具>` 刷新 Skill 即可。不加 `--force` 不会覆盖你已经配置好的 `.featctl.toml`。
+
+**能不能强制要求「独立审查必须通过」才能发 PR？**
+默认情况下，只要审查打回（提出修改意见）就会阻止发布。如果你想更严格，要求每次发 Draft PR 前必须拿到审查通过，可以在 `.featctl.toml` 的 `[checker]` 下把 `enforce = true` 打开。
+
+**从 v0.4 升级会不兼容吗？**
+原来的 `.featctl.toml` 和进行中的审批都能沿用，只需重新生成旧任务的验收包（bundle）即可。
+
+## 想看技术细节或参与开发？
+
+- 完整 CLI 命令、门禁规则与架构说明见[技术设计](docs/TECH-DESIGN.zh-CN.md)和[验证方法指南](featctl/skill/references/verification.md)。
+- 本地运行测试：`python3 -m unittest discover -s tests -v`。
+- 代码规范与贡献说明见 [Contributing](CONTRIBUTING.md)。
 
 [MIT License](LICENSE)
