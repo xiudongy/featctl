@@ -229,7 +229,7 @@ def _render_checker_prompt(pack: dict[str, Any], pack_sha256: str) -> str:
                     "findings": [
                         {
                             "severity": "P1",
-                            "summary": "Short defect summary (required when request_changes)",
+                            "summary": "Short defect summary (recommended when request_changes)",
                             "location": "path/to/file.py:42",
                             "invariant": "INV-01",
                             "repro": "Minimal reproduction steps or test command",
