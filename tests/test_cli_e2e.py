@@ -98,56 +98,28 @@ class TestCliEndToEnd(unittest.TestCase):
             _git(root, "add", "src/ledger/post.py")
             _git(root, "commit", "-m", "feat: update ledger")
 
-            # Without Design Approval or Checker -> bundle blocks Tier 3 on both gates
+            # Without Design Approval -> bundle blocks Tier 3 with single human gate
             _run_cli(root, ["preview", "FEAT-300", "--title", "Ledger Update"])
             code, out, _ = _run_cli(root, ["bundle", "FEAT-300"])
             self.assertEqual(code, 0)
             b = json.loads(out)
             self.assertEqual(b["risk_tier"], "tier_3")
             self.assertFalse(b["ready_to_ship"])
-            self.assertEqual(len(b["blockers"]), 2)
-            self.assertTrue(any("Design Alignment approval" in msg for msg in b["blockers"]))
-            self.assertTrue(any("Independent Checker approval" in msg for msg in b["blockers"]))
+            self.assertEqual(len(b["blockers"]), 1)
+            self.assertIn("Design Alignment approval", b["blockers"][0])
 
             # Ship must fail when blockers exist
             code, _, err = _run_cli(root, ["ship", "FEAT-300"])
             self.assertEqual(code, 1)
             self.assertIn("Cannot ship", err)
 
-            # Design Approval alone is still blocked until Independent Checker approves
+            # Design Approval alone unlocks Draft PR by default (Checker is opt-in enforcement)
             _run_cli(root, ["preview", "FEAT-300", "--stage", "design", "--approve", "--approver", "human:devin"])
-            code, out, err = _run_cli(root, ["bundle", "FEAT-300"])
-            self.assertEqual(code, 0, err)
-            b = json.loads(out)
-            self.assertFalse(b["ready_to_ship"])
-            self.assertTrue(any("Independent Checker approval" in msg for msg in b["blockers"]))
-
-            # Independent Checker audits Builder-rationale-free pack and approves -> ready_to_ship = True
-            code, pack_out, err = _run_cli(root, ["check", "FEAT-300", "--pack"])
-            self.assertEqual(code, 0, err)
-            pack_sha = json.loads(pack_out)["pack_sha256"]
-            code, _, err = _run_cli(
-                root,
-                [
-                    "check",
-                    "FEAT-300",
-                    "--verdict",
-                    "approve",
-                    "--actor",
-                    "checker:independent",
-                    "--pack-sha",
-                    pack_sha,
-                    "--check",
-                    json.dumps({"inv": "INV-01", "case": "ledger_post_balance", "status": "pass", "observed": "returns 1"}),
-                ],
-            )
-            self.assertEqual(code, 0, err)
-
             code, out, err = _run_cli(root, ["bundle", "FEAT-300"])
             self.assertEqual(code, 0, err)
             self.assertTrue(json.loads(out)["ready_to_ship"])
 
-            # New commit must invalidate existing bundle on ship (and mark Checker review stale)
+            # New commit must invalidate existing bundle on ship
             (root / "src/ledger/post.py").write_text("def post(): return 2\n", encoding="utf-8")
             _git(root, "add", "src/ledger/post.py")
             _git(root, "commit", "-m", "fix: tweak return value")
@@ -155,11 +127,6 @@ class TestCliEndToEnd(unittest.TestCase):
             code, _, err = _run_cli(root, ["ship", "FEAT-300"])
             self.assertEqual(code, 1)
             self.assertIn("Stale evidence bundle", err)
-            code, out, err = _run_cli(root, ["bundle", "FEAT-300"])
-            self.assertEqual(code, 0, err)
-            b = json.loads(out)
-            self.assertFalse(b["ready_to_ship"])
-            self.assertEqual(b["checker_verdict"], "stale")
 
     def test_blocks_self_approval_base_branch_and_privacy_leak(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

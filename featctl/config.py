@@ -12,7 +12,6 @@ from featctl import FeatctlError
 
 RiskTier = Literal["tier_1", "tier_2", "tier_3"]
 TIER_ORDER: dict[RiskTier, int] = {"tier_1": 1, "tier_2": 2, "tier_3": 3}
-VALID_TIERS: tuple[RiskTier, ...] = ("tier_1", "tier_2", "tier_3")
 VALID_FORGES = {"github", "gitlab", "local"}
 VALID_VISUAL_MODES = {"auto", "always", "off"}
 
@@ -71,11 +70,8 @@ class RiskRulesConfig:
 
 @dataclass(frozen=True)
 class CheckerConfig:
-    require_on_tiers: tuple[RiskTier, ...] = ("tier_2", "tier_3")
-    require_on_protected_invariants: bool = True
-    require_checks: bool = True
-    require_isolated_command: bool = False
     command: str = ""
+    enforce: bool = False
     timeout_sec: int = 600
 
 
@@ -124,11 +120,8 @@ tier3_paths = ["src/ledger/**", "src/auth/**", "migrations/irreversible/**"]
 tier2_paths = ["migrations/**", "api/schema/**", "openapi/**"]
 
 [checker]
-require_on_tiers = ["tier_2", "tier_3"]
-require_on_protected_invariants = true
-require_checks = true
-require_isolated_command = false
 command = ""                  # e.g. "codex exec --full-auto - < $FEATCTL_PROMPT_PATH"
+enforce = false               # Set true to block `featctl ship` until Checker approves HEAD
 timeout_sec = 600
 """
 
@@ -137,23 +130,6 @@ def _as_str_tuple(val: object, field_name: str) -> tuple[str, ...]:
     if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
         raise FeatctlError(f"Config field '{field_name}' must be a list of strings.")
     return tuple(val)
-
-
-def _as_tier_tuple(val: object, field_name: str) -> tuple[RiskTier, ...]:
-    raw = _as_str_tuple(val, field_name)
-    out: list[RiskTier] = []
-    for item in raw:
-        if item == "tier_1":
-            out.append("tier_1")
-        elif item == "tier_2":
-            out.append("tier_2")
-        elif item == "tier_3":
-            out.append("tier_3")
-        else:
-            raise FeatctlError(
-                f"Unsupported tier '{item}' in '{field_name}'; expected one of {list(VALID_TIERS)}."
-            )
-    return tuple(out)
 
 
 def _as_bool(val: object, field_name: str) -> bool:
@@ -267,23 +243,11 @@ def load_settings(root: Path) -> Settings:
             ),
         ),
         checker=CheckerConfig(
-            require_on_tiers=_as_tier_tuple(
-                c_raw.get("require_on_tiers", list(defaults_c.require_on_tiers)),
-                "checker.require_on_tiers",
-            ),
-            require_on_protected_invariants=_as_bool(
-                c_raw.get("require_on_protected_invariants", defaults_c.require_on_protected_invariants),
-                "checker.require_on_protected_invariants",
-            ),
-            require_checks=_as_bool(
-                c_raw.get("require_checks", defaults_c.require_checks),
-                "checker.require_checks",
-            ),
-            require_isolated_command=_as_bool(
-                c_raw.get("require_isolated_command", defaults_c.require_isolated_command),
-                "checker.require_isolated_command",
-            ),
             command=str(c_raw.get("command", defaults_c.command)),
+            enforce=_as_bool(
+                c_raw.get("enforce", defaults_c.enforce),
+                "checker.enforce",
+            ),
             timeout_sec=_as_positive_int(
                 c_raw.get("timeout_sec", defaults_c.timeout_sec),
                 "checker.timeout_sec",
