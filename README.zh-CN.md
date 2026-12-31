@@ -50,7 +50,7 @@ featctl ship EXPORT-7
 featctl learn EXPORT-7 --note "按接收端接受次数验收，区分发送尝试次数。"
 ```
 
-- `check` 实现 Builder/Checker 架构分离：生成不含 Builder 自述理由和 `agent_summary` 的确定性审计包（`checker-pack.json`、`checker-diff.patch`、`checker-prompt.md`），支持在临时只读 detached worktree 中运行 `[checker].command`，并将结构化结论（`approve`/`request_changes`、实际执行的 `checks_run`、分级 `findings`）绑定到精确的提交和设计输入。Tier 2/3 及修改 `protected_invariant_paths` 的变更默认要求独立 Checker 通过；任何层级一旦 `request_changes` 都会阻断发布，直至修复提交并重新通过审计。
+- `check` 用最朴素的方式实现 Builder/Checker 独立分离：生成不含 Builder 自述理由和 `agent_summary` 的确定性审计包（`checker-pack.json`、`checker-diff.patch`、`checker-prompt.md`），支持在临时只读 detached worktree 中运行 `[checker].command`，并将结论绑定到精确的 `HEAD`（新提交后自动标为 `stale`）透明展示在 PR Decision View 中。当前提交的 `request_changes` 会阻断 `ship`；默认不卡 Draft PR，仅在显式配置 `[checker] enforce = true` 时才要求本地 Checker 通过后再发 Draft。
 - `preview --stage live` 可以执行 smoke check。新设计审批不能由 Live Approval 代替。
 - 开发时可以用 `bundle --scoped`。脏工作区的结果只供调试，`--committed-only` 也一样。最终提交后，在干净的工作区重新 bundle。命令成功后仍要看 `ready_to_ship` 和 `blockers`。
 - `ship` 复查本地输入和附件。实际远端发布还会核对已推送的分支和目标。Draft 可以触发 CI，关键场景待验证时不能宣称验收完成。

@@ -22,7 +22,6 @@ from featctl.verify import scan_privacy
 VALID_VERDICTS = {"approve", "request_changes"}
 VALID_MODES = {"isolated_command", "independent_session"}
 VALID_SEVERITIES = {"P0", "P1", "P2", "P3"}
-BLOCKING_SEVERITIES = {"P0", "P1"}
 VALID_CHECK_STATUSES = {"pass", "fail", "skip", "skipped", "xfail", "pending"}
 _TEST_FILE_RE = re.compile(
     r"(?:^|/)(?:tests?|__tests__|spec)/|\.(?:test|spec)\.[a-z0-9]+$|_test\.py$",
@@ -65,8 +64,6 @@ def validate_checker_actor(actor: str, builder_actor: str, *, root: Path | None 
         raise FeatctlError("Checker actor must not be empty (pass --actor <checker-id>).")
     if cleaned == builder_actor:
         raise FeatctlError("Product Checker actor must be distinct from Product Builder actor.")
-    if cleaned.lower().startswith("builder:"):
-        raise FeatctlError("Checker actor must not use a 'builder:' identity.")
     if root is not None:
         hits = scan_privacy(cleaned, root=root)
         if hits:
@@ -232,7 +229,7 @@ def _render_checker_prompt(pack: dict[str, Any], pack_sha256: str) -> str:
                     "findings": [
                         {
                             "severity": "P1",
-                            "summary": "Short defect summary (required when request_changes)",
+                            "summary": "Short defect summary (recommended when request_changes)",
                             "location": "path/to/file.py:42",
                             "invariant": "INV-01",
                             "repro": "Minimal reproduction steps or test command",
@@ -372,7 +369,6 @@ def record_checker_review(
     summary: str,
     checks_run: list[dict[str, str]],
     findings: list[dict[str, str]],
-    require_checks: bool,
 ) -> dict[str, Any]:
     """Validate and atomically persist a structured Checker review, preserving prior round history."""
     clean_verdict = verdict.strip().lower()
@@ -385,25 +381,6 @@ def record_checker_review(
 
     clean_actor = validate_checker_actor(actor, builder_actor, root=root)
     clean_summary = summary.strip()
-
-    if clean_verdict == "request_changes":
-        if not findings:
-            raise FeatctlError("verdict='request_changes' requires at least one structured finding.")
-    else:
-        blocking = [f for f in findings if f["severity"] in BLOCKING_SEVERITIES]
-        if blocking:
-            raise FeatctlError(
-                f"Cannot record verdict='approve' while {len(blocking)} open P0/P1 finding(s) remain."
-            )
-        failed_checks = [c for c in checks_run if c["status"] == "fail"]
-        if failed_checks:
-            raise FeatctlError(
-                f"Cannot record verdict='approve' when {len(failed_checks)} checker check(s) failed."
-            )
-        if require_checks and not any(c["status"] == "pass" for c in checks_run):
-            raise FeatctlError(
-                "verdict='approve' requires at least one passing adversarial check in checks_run."
-            )
 
     # Scan all textual content for secrets before writing to disk.
     scan_blob = json.dumps(
@@ -492,20 +469,21 @@ def normalize_review_for_bundle(
     return dict(disk_review)
 
 
-def verify_existing_pack(
+def resolve_pack_sha(
     *,
     fdir: Path,
     head_sha: str,
     review_inputs: dict[str, str],
     expected_pack_sha: str = "",
 ) -> str:
-    """Ensure checker-pack.json exists for the current commit/inputs and matches expected_pack_sha."""
+    """Bind to current checker-pack.json if present (or required by --pack-sha), rejecting stale packs."""
     pack_path = fdir / "checker-pack.json"
-    if not pack_path.exists():
-        raise FeatctlError(
-            "Missing checker-pack.json. Generate a Builder-rationale-free pack first with "
-            "`featctl check <feature-id> --pack`."
-        )
+    if not pack_path.exists() and not pack_path.is_symlink():
+        if expected_pack_sha.strip():
+            raise FeatctlError(
+                "Missing checker-pack.json for --pack-sha. Run `featctl check <feature-id> --pack` first."
+            )
+        return ""
     actual_sha = digest(pack_path)
     pack = safe_read_json(pack_path)
     if pack.get("commit_sha") != head_sha or pack.get("inputs") != review_inputs:
@@ -568,7 +546,6 @@ def run_isolated_checker(
     changed_files: list[str],
     visual_artifacts: list[dict[str, Any]],
     builder_actor: str,
-    require_checks: bool,
     actor_override: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run an isolated Checker command inside a temporary detached git worktree at HEAD."""
@@ -681,6 +658,5 @@ def run_isolated_checker(
         summary=summary,
         checks_run=checks_run,
         findings=findings,
-        require_checks=require_checks,
     )
     return pack_info, review

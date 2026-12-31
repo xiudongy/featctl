@@ -179,19 +179,6 @@ class TestDelivery(unittest.TestCase):
         (self.fdir / "preview.json").write_text('{"human_approved_at":"2026-01-01"}')
         self.bundle.write_text('{"schema_version":4,"ready_to_ship":true}')
         self.cli("ship", "DEMO", error="Re-run")
-        pack_sha = self.cli("check", "DEMO", "--pack")["pack_sha256"]
-        self.cli(
-            "check",
-            "DEMO",
-            "--verdict",
-            "approve",
-            "--actor",
-            "checker:independent",
-            "--pack-sha",
-            pack_sha,
-            "--check",
-            json.dumps({"inv": "INV-01", "case": "upgrade_smoke", "status": "pass", "observed": "ok"}),
-        )
         self.assertTrue(self.cli("bundle", "DEMO")["ready_to_ship"])
         self.assertIn("Legacy approval", self.cli("ship", "DEMO", "--dry-run")["body"])
         self.cli("preview", "DEMO", "--stage", "design", "--approve")

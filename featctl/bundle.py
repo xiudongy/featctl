@@ -83,7 +83,6 @@ def evaluate_ship_gates(
     verification: dict[str, Any],
     *,
     checker_review: dict[str, Any] | None = None,
-    builder_actor: str = "",
     settings: Settings | None = None,
 ) -> list[str]:
     """Return a minimal list of blocking reasons preventing shipment under the active risk tier."""
@@ -129,80 +128,21 @@ def evaluate_ship_gates(
         elif l2_info.get("scoped"):
             blockers.append("tier_3 requires full (non-scoped) L2 verification before shipping.")
 
-    # Independent Checker gate (Builder/Checker separation)
+    # Minimal Checker gate: block active request_changes, and enforce approval only when opted in.
     review = checker_review if isinstance(checker_review, dict) else {}
     verdict = str(review.get("verdict", "")).strip().lower()
-    l4_info = verification.get("l4_ci_tamper_check", {})
-    touched_protected = bool(l4_info.get("protected_invariants_touched")) if isinstance(l4_info, dict) else False
-    checker_required = (risk_tier in cfg.require_on_tiers) or (
-        cfg.require_on_protected_invariants and touched_protected
-    )
-
     if verdict == "request_changes":
         blockers.append(
             "Independent Checker requested changes; fix findings and re-run `featctl check <id>`."
         )
-    elif verdict == "stale":
-        if str(review.get("previous_verdict", "")).strip().lower() == "request_changes":
-            blockers.append(
-                "Previous Independent Checker review requested changes and is now stale; "
-                "re-run `featctl check <id>` on the new commit."
-            )
-        elif checker_required:
+    elif cfg.enforce and verdict != "approve":
+        if verdict == "stale":
             blockers.append(
                 "Independent Checker review is stale for the current commit/inputs; "
                 "re-run `featctl check <id>`."
             )
-    elif verdict == "approve":
-        actor = str(review.get("actor", "")).strip()
-        mode = str(review.get("mode", "")).strip()
-        checks_run = review.get("checks_run", [])
-        findings = review.get("findings", [])
-
-        if not actor or (builder_actor and actor == builder_actor) or actor.lower().startswith("builder:"):
-            blockers.append("Independent Checker actor must be distinct from Builder.")
-
-        if isinstance(findings, list) and any(
-            isinstance(item, dict) and str(item.get("severity", "")).upper() in ("P0", "P1")
-            for item in findings
-        ):
-            blockers.append("Independent Checker approval cannot proceed while open P0/P1 findings exist.")
-
-        if isinstance(checks_run, list) and any(
-            isinstance(item, dict) and str(item.get("status", "")).lower() == "fail"
-            for item in checks_run
-        ):
-            blockers.append("Independent Checker approval contains failed adversarial check(s).")
-
-        if checker_required:
-            if mode == "legacy_cli":
-                blockers.append(
-                    "Legacy `bundle --checker-approve` cannot satisfy Independent Checker gates; "
-                    "run `featctl check <id>` instead."
-                )
-            elif cfg.require_isolated_command and mode != "isolated_command":
-                blockers.append(
-                    "Checker policy requires isolated_command mode (`featctl check <id>` with [checker].command)."
-                )
-            elif cfg.require_checks:
-                has_pass = isinstance(checks_run, list) and any(
-                    isinstance(item, dict)
-                    and str(item.get("status", "")).lower() == "pass"
-                    and bool(str(item.get("case", "")).strip())
-                    for item in checks_run
-                )
-                if not has_pass:
-                    blockers.append(
-                        "Independent Checker approval requires at least one passing adversarial check "
-                        "(`featctl check <id>`)."
-                    )
-    elif checker_required:
-        reason = (
-            "protected invariant changes require"
-            if (touched_protected and risk_tier not in cfg.require_on_tiers)
-            else f"{risk_tier} requires"
-        )
-        blockers.append(f"Requires Independent Checker approval ({reason} `featctl check <id>`).")
+        else:
+            blockers.append("Requires Independent Checker approval (`featctl check <id>`).")
 
     return blockers
 
@@ -244,7 +184,6 @@ def build_evidence_bundle(
         preview_payload,
         verification,
         checker_review=checker_review,
-        builder_actor=builder_actor,
         settings=settings,
     )
     bundle: dict[str, Any] = {
@@ -502,6 +441,8 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
                     str(item.get("summary", "")),
                 ]
                 lines.append("| " + " | ".join(_cell(val) for val in fields) + " |")
+    else:
+        lines.extend(["", "### Independent Checker Review", "- **Status**: `unreviewed` (no independent Checker run recorded for this commit)"])
 
     rollout = bundle.get("rollout_and_monitor", {})
     lines.extend(
