@@ -42,9 +42,11 @@ from featctl.forge import (
     get_forge,
     git_actor,
     git_changed_files,
+    git_check_merge_and_migrations,
     git_create_worktree,
     git_current_branch,
     git_head_sha,
+    git_resolve_fresh_base,
     git_root,
     normalize_remote_ref,
     run_git,
@@ -68,6 +70,36 @@ def _feature_dir(root: Path, feature_id: str) -> Path:
 
 def _memory_path(root: Path) -> Path:
     return root / ".featctl" / "memory.md"
+
+
+def _feature_base_path(fdir: Path) -> Path:
+    return fdir / "base-ref"
+
+
+def _save_feature_base(fdir: Path, base_ref: str) -> None:
+    path = _feature_base_path(fdir)
+    if path.is_symlink():
+        raise FeatctlError(f"Refusing to overwrite symlink: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(base_ref.strip() + "\n", encoding="utf-8")
+
+
+def _resolve_feature_base(root: Path, fdir: Path, explicit_base: str, default_base: str) -> str:
+    if explicit_base.strip():
+        return explicit_base.strip()
+    path = _feature_base_path(fdir)
+    if path.is_symlink():
+        raise FeatctlError(f"Refusing symlink: {path}")
+    if path.is_file():
+        stored = path.read_text(encoding="utf-8").strip()
+        if stored and subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", stored],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        ).returncode == 0:
+            return stored
+    return default_base
 
 
 def _read_repo_learnings(root: Path) -> list[str]:
@@ -192,13 +224,17 @@ def cmd_new(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
     target_root = root
     worktree_created = ""
+    base_resolution: dict[str, Any] | None = None
     if args.worktree:
         wt_path = root / ".featctl" / "worktrees" / args.feature_id
-        git_create_worktree(root, branch_name=branch_name, worktree_path=wt_path, base_ref=base_ref)
+        resolved_base, base_resolution = git_resolve_fresh_base(root, base_ref, fetch=not args.no_fetch)
+        git_create_worktree(root, branch_name=branch_name, worktree_path=wt_path, base_ref=resolved_base)
         target_root = wt_path
         worktree_created = str(wt_path)
 
     fdir = _feature_dir(target_root, args.feature_id)
+    if base_resolution is not None and base_resolution.get("resolved_base"):
+        _save_feature_base(fdir, str(base_resolution["resolved_base"]))
     outcome_path = fdir / "outcome.md"
     scaffold_outcome(
         outcome_path,
@@ -210,7 +246,7 @@ def cmd_new(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     outcome = parse_outcome(outcome_path, expected_id=args.feature_id)
     learnings = _read_repo_learnings(root)
 
-    return {
+    out: dict[str, Any] = {
         "command": "new",
         "feature_id": outcome.feature_id,
         "declared_tier": outcome.declared_tier,
@@ -220,6 +256,9 @@ def cmd_new(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         "branch": branch_name if args.worktree else git_current_branch(root),
         "repo_learnings": learnings,
     }
+    if base_resolution is not None:
+        out["base_resolution"] = base_resolution
+    return out
 
 
 def cmd_preview(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -327,7 +366,7 @@ def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     fdir = _feature_dir(root, args.feature_id)
     outcome = parse_outcome(fdir / "outcome.md", expected_id=args.feature_id)
 
-    base_ref = args.base or settings.forge.base_branch
+    base_ref = _resolve_feature_base(root, fdir, args.base, settings.forge.base_branch)
     base_sha = run_git(root, "rev-parse", base_ref)
     preview_state = safe_read_json(fdir / "preview.json")
     design = preview_state.get("design", {})
@@ -348,6 +387,7 @@ def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
     has_session_verdict = bool(args.verdict or args.result_file)
     explicit_command = args.command.strip()
+    prior_review = safe_read_json(fdir / "checker-review.json")
 
     if args.pack and (has_session_verdict or explicit_command):
         raise FeatctlError("Do not combine --pack with --verdict, --result-file, or --command.")
@@ -368,8 +408,9 @@ def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             inputs=review_inputs,
             changed_files=changed,
             visual_artifacts=visual["items"],
+            prior_review=prior_review,
         )
-        return {
+        out_pack: dict[str, Any] = {
             "command": "check",
             "mode": "pack",
             "feature_id": outcome.feature_id,
@@ -380,6 +421,9 @@ def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             "diff_path": pack_info["diff_path"],
             "prompt_path": pack_info["prompt_path"],
         }
+        if pack_info.get("incremental_diff_path"):
+            out_pack["incremental_diff_path"] = pack_info["incremental_diff_path"]
+        return out_pack
 
     if has_session_verdict:
         pack_sha = resolve_pack_sha(
@@ -456,6 +500,7 @@ def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             visual_artifacts=visual["items"],
             builder_actor=builder_actor,
             actor_override=args.actor,
+            prior_review=prior_review,
         )
         return {
             "command": "check",
@@ -479,7 +524,7 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     fdir = _feature_dir(root, args.feature_id)
     outcome = parse_outcome(fdir / "outcome.md", expected_id=args.feature_id)
 
-    base_ref = args.base or settings.forge.base_branch
+    base_ref = _resolve_feature_base(root, fdir, args.base, settings.forge.base_branch)
     base_sha = run_git(root, "rev-parse", base_ref)
     preview_state = safe_read_json(fdir / "preview.json")
     design = preview_state.get("design", {})
@@ -548,6 +593,14 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         invariant_items=outcome.invariant_items,
         fdir=fdir,
         design_active=bool(mock),
+        checker_review=checker_review,
+    )
+    verification["merge_preflight"] = git_check_merge_and_migrations(
+        root,
+        base_ref=base_ref,
+        head_sha=head_sha,
+        changed_files=changed,
+        migration_paths=settings.verification.migration_paths,
     )
 
     after = snapshot(root, fdir, base_ref, mock)
@@ -581,8 +634,10 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         "checker_verdict": checker_review.get("verdict", "missing"),
         "invariant_coverage": verification.get("invariant_matrix", {}),
         "visual_evidence": verification.get("visual_evidence", {}),
+        "merge_preflight": verification.get("merge_preflight", {}),
         "ready_to_ship": bundle["ready_to_ship"],
         "blockers": bundle["blockers"],
+        "warnings": bundle.get("warnings", []),
     }
     if args.explain:
         out["risk_explanation"] = risk_explanation
@@ -597,7 +652,7 @@ def cmd_ship(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         raise FeatctlError(f"Missing {bundle_path}; run `featctl bundle {args.feature_id}` first.")
 
     bundle = safe_read_json(bundle_path)
-    base = args.base or settings.forge.base_branch
+    base = _resolve_feature_base(root, fdir, args.base, settings.forge.base_branch)
     verification = bundle.get("verification", {})
     before = verification.get("snapshot") or {}
     if (
@@ -619,10 +674,20 @@ def cmd_ship(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         review_inputs=review_inputs_from_snapshot(current),
         fdir=fdir,
     )
+    live_verification = {
+        **verification,
+        "merge_preflight": git_check_merge_and_migrations(
+            root,
+            base_ref=base,
+            head_sha=current["head"],
+            changed_files=git_changed_files(root, base, include_working_tree=False),
+            migration_paths=settings.verification.migration_paths,
+        ),
+    }
     blockers = evaluate_ship_gates(
         bundle["risk_tier"],
         bundle["preview"],
-        verification,
+        live_verification,
         checker_review=active_review,
         settings=settings,
     )
@@ -729,6 +794,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_new.add_argument("--worktree", action="store_true", help="Create isolated git worktree under .featctl/worktrees/<id>")
     p_new.add_argument("--base", default="")
     p_new.add_argument("--branch", default="")
+    p_new.add_argument("--no-fetch", action="store_true", help="Skip fetching origin/<base> before creating worktree")
 
     p_prev = sub.add_parser("preview", help="Record design with optional Mock or run Live Preview")
     p_prev.add_argument("feature_id")

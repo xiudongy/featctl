@@ -9,10 +9,10 @@ Example verification item:
 
 > - [INV-01] Local integration: lose the first acknowledgement, restart and replay. Read the controlled receiver by business ID. Expect one accepted event even if there were two attempts.
 
-For a small change, show the before/after behavior. For unresolved UI choices, use an existing reproducible page or clickable `design-mock.html` with relevant states and project styles. For APIs, migrations and concurrency, illustrate payloads, state transitions or rollback boundaries as useful. Combine surfaces in the same document. Put durable decisions in the text even when showing a live URL.
+For a small change, show the before/after behavior. For unresolved UI choices, check existing visual benchmarks in the repository/team first, then use an existing reproducible page or clickable `design-mock.html` with relevant states and project styles. For APIs, migrations and concurrency, illustrate payloads, state transitions or rollback boundaries as useful. Combine surfaces in the same document. Put durable decisions in the text even when showing a live URL.
 
 Ask only questions whose answers change the result, risk or contract. Recommend a default and explain the consequence. Optionally record an iteration with `featctl preview <id> --stage design --note "..."`.
 
-Present the outcome, important boundaries, how you will detect failure and known blind spots together. Wait for explicit natural-language approval. Only then run `featctl preview <id> --stage design --approve --approver human:<name>`. Use a known approver identity or omit the label. Do not ask the human to operate the CLI.
+Present the outcome, important boundaries, how you will detect failure and known blind spots together. Wait for explicit natural-language approval. Only then run `featctl preview <id> --stage design --approve --approver human:<name>`. Use a known approver identity or omit the label. Do not ask the human to operate the CLI. If handing off implementation to a fresh Builder subagent, write a compact `.featctl/<id>/context-map.md` (key file paths & constraints; ≤ 40 lines, no code dumps).
 
 Keep the approved files unchanged during implementation. Fixes, extra tests and equivalent runners need no new approval. When the intended behavior or promised verification boundary must change, show the delta and obtain approval for the revised commitment.

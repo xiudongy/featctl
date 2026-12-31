@@ -43,6 +43,7 @@ class VerificationConfig:
     scoped_test_map: tuple[tuple[str, str], ...] = ()
     mutation_min_kill_rate: float = 0.80
     protected_invariant_paths: tuple[str, ...] = ("tests/invariants/**", "ontology/**")
+    migration_paths: tuple[str, ...] = ("migrations/**", "**/migrations/**", "alembic/versions/**")
     ui_paths: tuple[str, ...] = (
         "**/*.html",
         "**/*.css",
@@ -108,6 +109,7 @@ l2_requires_env = []
 l3_requires_env = []
 mutation_min_kill_rate = 0.80
 protected_invariant_paths = ["tests/invariants/**", "ontology/**"]
+migration_paths = ["migrations/**", "**/migrations/**", "alembic/versions/**"]
 ui_paths = ["**/*.html", "**/*.css", "**/*.scss", "**/*.jsx", "**/*.tsx", "**/*.vue", "**/*.svelte"]
 require_visual_evidence = "auto"   # "auto" | "always" | "off"
 lockfiles = ["uv.lock", "package-lock.json", "pnpm-lock.yaml", "poetry.lock", "Cargo.lock"]
@@ -221,6 +223,10 @@ def load_settings(root: Path) -> Settings:
             protected_invariant_paths=_as_str_tuple(
                 v_raw.get("protected_invariant_paths", list(defaults_v.protected_invariant_paths)),
                 "verification.protected_invariant_paths",
+            ),
+            migration_paths=_as_str_tuple(
+                v_raw.get("migration_paths", list(defaults_v.migration_paths)),
+                "verification.migration_paths",
             ),
             ui_paths=_as_str_tuple(
                 v_raw.get("ui_paths", list(defaults_v.ui_paths)),
