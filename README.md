@@ -2,70 +2,31 @@
 
 [中文](README.zh-CN.md) · [Technical Design](docs/TECH-DESIGN.md)
 
-**Agree on the goal first. Build cleanly. Get an independent review. Open a Draft PR with proof.**
+**Guardrails for Claude Code, Codex, and Antigravity: agree on the goal first, build in isolation, get an independent review, and open a Draft PR with proof.**
 
-**featctl** gives your coding agent (Claude Code, Codex, or Antigravity) a dependable way to ship features — so you stop babysitting AI edits, catching hidden bugs late, or discovering merge conflicts right when you open a PR.
+## Why not just add a few rules to `CLAUDE.md`?
 
-## Why use featctl?
+Prompt rules fade as a conversation grows—the agent still jumps ahead into code, rationalizes away its own bugs, or claims "tests passed" without proof. **featctl** turns the critical checkpoints into hard local gates: if a check fails, the PR cannot be opened.
 
-When you ask an AI agent to build a feature directly, four things tend to go wrong:
-
-1. **It builds the wrong thing.** The agent jumps straight into code and touches 30 files before you both agree on what "done" means.
-2. **It grades its own homework.** The same session that wrote the code reviews it too, rationalizing away edge cases and subtle bugs.
-3. **"Tests passed" isn't proof.** It's hard to tell whether real tests ran or which requirements were actually verified.
-4. **Last-minute merge surprises.** You only find out the branch was stale — or collided with someone else's database migration — after pushing.
-
-**featctl** solves this with a simple four-step workflow where you stay in control of the decisions, and the agent handles the heavy lifting.
+| Asking an AI agent directly | Using featctl |
+| --- | --- |
+| Touches 30 files before you agree on what "done" means | **Sign off before coding**: drafts a 10-line checklist and waits for your go-ahead |
+| Reviews its own code in the same session and excuses edge cases | **Independent review**: hands the diff and checklist to a fresh reviewer with no coding chat history |
+| Says "tests passed" with no trace of which requirements were verified | **Requirement-level proof**: runs your tests and maps every requirement to verification results in the PR |
+| Surprises you at push time with merge conflicts, duplicate migrations, or leaked secrets | **Pre-flight safety checks**: catches merge conflicts, duplicate migration numbers, and leaked `.env` secrets before opening the PR |
 
 ## How it works
 
-You only need to step in twice: once to approve the plan, and once to review the final Draft PR.
+You only need to step in twice: **approve the checklist before coding, and review the Draft PR at the end.**
 
-1. **Align on what "done" looks like**
-   Start a conversation with `/featctl <TASK-ID>` and describe what you want. Before editing any code, the agent writes a short, plain-language checklist (what should work, what must never break, what is out of scope, and how to verify it — plus an optional UI mockup for visual changes). **Nothing gets coded until you say go.**
-2. **Build from a clean, up-to-date workspace**
-   Once you approve, the agent automatically starts from the latest main branch in a clean isolated folder so it won't disturb your current work, writes the code, and adds tests tied to your checklist.
-3. **Get a truly independent review**
-   Before publishing, featctl hands the code changes and checklist to a **fresh reviewer** that has never seen the build conversation and can't read the builder's excuses. If it finds a bug, it sends the work back for fixes; follow-up rounds only re-check what changed, saving both time and tokens.
-4. **Pre-check and open a Draft PR**
-   featctl runs your project's tests, checks ahead of time for merge conflicts and duplicate database migration numbers, and opens a **Draft PR** summarizing every requirement's test result, screenshots (if UI changed), and review status. **It never merges automatically.**
+**1. Ask for a feature as usual**
+> `/featctl Make timed-out exports safely retry after a worker restart, without delivering duplicate data.`
 
-## Get started in 3 minutes
-
-### 1. Install and initialize your project
-
-Requires macOS or Linux, Python 3.12+, and Git (2.38+ recommended). To publish Draft PRs remotely, sign in with `gh` (GitHub) or `glab` (GitLab).
-
-```bash
-uv tool install git+https://github.com/xiudongy/featctl.git
-cd /path/to/your/project
-featctl init --runtime codex --forge github
-```
-
-- Replace `codex` with `claude` or `antigravity`, depending on the tool you use.
-- Want to try everything offline first? Use `--forge local`.
-
-### 2. Add your project's test command
-
-Open the generated `.featctl.toml`, add the command your repo already uses to run tests, and commit the setup files:
-
-```toml
-[verification]
-l1_command = "pytest"   # or "npm test", "go test ./...", etc.
-```
-
-*(If you skip configuring tests for now, featctl still works — and will clearly warn you on non-trivial changes that no automated tests were configured.)*
-
-### 3. Ask your agent to build a feature
-
-In your AI coding tool, just type something like:
-
-> `/featctl EXPORT-7 Make timed-out exports safely retry after a worker restart, without delivering duplicate data.`
-
-The agent starts by drafting a short plan in `.featctl/EXPORT-7/outcome.md`:
+**2. Spend 30 seconds confirming a short checklist**
+Before touching your current work, the agent drafts a short checklist for you to approve (plus a clickable UI mockup if visual changes are involved):
 
 ```markdown
-# EXPORT-7: Retry exports
+# export-retry: Retry exports
 ## Outcome
 - A timed-out export can finish after a worker restart.
 ## Invariants
@@ -73,34 +34,80 @@ The agent starts by drafting a short plan in `.featctl/EXPORT-7/outcome.md`:
 ## Non-Goals
 - No changes to export formatting.
 ## Verification
-- [INV-01] Drop the first acknowledgement and replay. Expect one accepted event at the controlled receiver even after multiple attempts.
+- [INV-01] Drop the first acknowledgement and replay. Expect one accepted event at the receiver even after multiple attempts.
 ```
 
-Read it over, tell the agent what to adjust (or say "looks good, go ahead"), and let it take care of building, testing, independent review, and opening the Draft PR.
+Tell the agent what to tweak, or reply **"looks good, go ahead."**
 
-## What you get out of the box
+**3. Let the agent finish and review the Draft PR**
+Once approved, the agent builds and tests in an isolated folder (leaving your current edits untouched), passes the result to an independent reviewer to hunt for bugs, runs your tests plus conflict, migration, and secret checks, and opens a **Draft PR**—**never auto-merging**.
 
-- **Clear agreement before coding** — No more surprise rewrites; meaningful changes require your explicit sign-off on the goal first.
-- **No self-grading** — Code is reviewed in isolation without the builder's narrative. Any unresolved rejection blocks publishing.
-- **Fewer merge headaches** — New work starts from the latest remote branch, and pre-flight checks catch merge conflicts and duplicate migration numbers before a PR is opened.
-- **Readable proof on every PR** — Each Draft PR clearly shows what was verified, what wasn't configured, and what the independent reviewer concluded.
-- **You always control the merge button** — featctl only creates Draft PRs and is hard-wired to never auto-merge.
+<details>
+<summary>See an example Draft PR generated by featctl</summary>
+
+```markdown
+## export-retry: Retry exports
+
+- **Risk Tier**: `tier_2`
+- **Verified Commit**: `a1b2c3d4e5f6` (base `9f8e7d6c5b4a`)
+- **Design Alignment**: `outcome.md` (approved by `human:alice` at `2026-12-31T09:00:00Z` (rev 1))
+
+### Invariant Coverage Matrix (1/1)
+| ID | Covered | Test file refs | Checker probes |
+| :--- | :--- | :--- | :--- |
+| `INV-01` | `yes` | `tests/test_export_retry.py` | `replay_after_dropped_ack` |
+
+- **Merge & Migration Preflight** (`origin/main`): `pass`
+
+### Verification Summary
+| Layer | Status | Details |
+| :--- | :--- | :--- |
+| L1 Static & Contracts | `pass` | 1420ms |
+| L2 Invariants & Property Tests | `pass` | 2850ms |
+
+### Independent Checker Review
+- **Verdict**: `approve` by `checker:codex` (commit=`a1b2c3d4e5f6`)
+- **Prior Rounds (1)**: `request_changes` @ `778899a` (1 findings)
+
+### Rollout & Rollback
+- **Feature Flag**: `export_retry_enabled`
+- **Rollback**: `flags set export_retry_enabled off`
+```
+
+</details>
+
+## Quick start
+
+Requires macOS or Linux, Python 3.12+, Git (2.38+ recommended), and `uv` (sign in with `gh` or `glab` to open remote Draft PRs).
+
+```bash
+# Install and connect to your repo (one-time setup)
+uv tool install git+https://github.com/xiudongy/featctl.git
+cd /path/to/your/project
+featctl init --runtime codex --forge github
+```
+
+- Replace `codex` with `claude` or `antigravity`, depending on the tool you use.
+- Want to try it offline without GitHub/GitLab? Replace `--forge github` with `--forge local`.
+
+Then just type `/featctl <what you want>` in your AI coding tool.
+
+*(Tip: to have featctl automatically run your test suite, add your test command to the generated `.featctl.toml`, and commit and push the setup files to your default branch so isolated runs inherit them.)*
 
 ## FAQ
 
-**Do I have to memorize CLI commands?**
-No. After running `featctl init` once in your repo, you just talk to your agent with `/featctl ...`. The agent runs the underlying CLI commands automatically.
+**How does the "independent reviewer" work? Do I need to configure another model?**
+No. By default, your AI tool spawns a fresh subagent or session that sees only the requirements and the final diff. If you want to automatically invoke another CLI (for example, using Codex to review code written by Claude), you can set a review command under `[checker]` in `.featctl.toml`.
 
-**How do I upgrade to a newer version?**
-Run `uv tool install --force git+https://github.com/xiudongy/featctl.git`, then run `featctl init --runtime <your-tool>` inside your repo to refresh the Skill. Omitting `--force` on `init` keeps your existing `.featctl.toml`.
+**Can I require a passing review before every Draft PR?**
+By default, an unresolved rejection always blocks publishing. To strictly require a passing review on the latest commit before opening any Draft PR, set `enforce = true` under `[checker]` in `.featctl.toml`.
 
-**Can I require independent review approval before opening any Draft PR?**
-By default, an active rejection always blocks publishing. If you want to make a passing review strictly required before every Draft PR, set `enforce = true` under `[checker]` in `.featctl.toml`.
+**How do I upgrade?**
+Run `uv tool install --force git+https://github.com/xiudongy/featctl.git`, then run `featctl init --runtime <your-tool>` in your repo (this keeps your existing `.featctl.toml` intact).
 
-## For developers & contributors
+## Docs & contributing
 
-- Full CLI reference, gate rules, and architecture: [Technical Design](docs/TECH-DESIGN.md) and [Verification Guide](featctl/skill/references/verification.md).
-- Run tests locally: `python3 -m unittest discover -s tests -v`.
-- Lint, type checks, and contribution guidelines: [Contributing](CONTRIBUTING.md).
+- Full configuration, gate rules, and architecture: [Technical Design](docs/TECH-DESIGN.md) and [Verification Guide](featctl/skill/references/verification.md).
+- Run tests locally: `python3 -m unittest discover -s tests -v`. See [Contributing](CONTRIBUTING.md) for guidelines.
 
 [MIT License](LICENSE)
