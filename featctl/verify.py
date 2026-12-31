@@ -137,7 +137,7 @@ def build_invariant_matrix(
     *,
     checker_review: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Combine changed test file INV-XX references with active Checker passing probes."""
+    """Combine changed test file INV-XX references with active passing Checker probes."""
     if not invariant_items:
         return {"total": 0, "covered": 0, "coverage_rate": 1.0, "items": []}
 
@@ -151,37 +151,25 @@ def build_invariant_matrix(
             except OSError:
                 continue
 
-    checker_by_inv: dict[str, list[str]] = {}
+    checker_by_inv: dict[str, set[str]] = {}
     if isinstance(checker_review, dict) and checker_review.get("verdict") in ("approve", "request_changes"):
-        raw_checks = checker_review.get("checks_run", [])
-        if isinstance(raw_checks, list):
-            for row in raw_checks:
-                if not isinstance(row, dict):
-                    continue
-                if str(row.get("status", "")).lower() != "pass":
-                    continue
-                inv_id = str(row.get("inv", "")).strip().upper()
-                case_name = str(row.get("case", "")).strip()
-                if inv_id and case_name:
-                    checker_by_inv.setdefault(inv_id, []).append(case_name)
+        for row in checker_review.get("checks_run", []) or []:
+            if isinstance(row, dict) and str(row.get("status", "")).lower() == "pass":
+                inv_id, case = str(row.get("inv", "")).strip().upper(), str(row.get("case", "")).strip()
+                if inv_id and case:
+                    checker_by_inv.setdefault(inv_id, set()).add(case)
 
     rows: list[dict[str, Any]] = []
     covered_count = 0
     for inv in invariant_items:
         pattern = re.compile(rf"\b{re.escape(inv.id)}\b", re.IGNORECASE)
-        hits = [rel for rel, text in file_contents.items() if pattern.search(text)]
-        checker_cases = sorted(set(checker_by_inv.get(inv.id.upper(), [])))
-        covered = len(hits) > 0 or len(checker_cases) > 0
+        hits = sorted(rel for rel, text in file_contents.items() if pattern.search(text))
+        checker_cases = sorted(checker_by_inv.get(inv.id.upper(), set()))
+        covered = bool(hits or checker_cases)
         if covered:
             covered_count += 1
         rows.append(
-            {
-                "id": inv.id,
-                "text": inv.text,
-                "covered": covered,
-                "evidence_files": sorted(hits),
-                "checker_cases": checker_cases,
-            }
+            {"id": inv.id, "text": inv.text, "covered": covered, "evidence_files": hits, "checker_cases": checker_cases}
         )
 
     total = len(invariant_items)
@@ -277,16 +265,21 @@ def collect_visual_evidence(
     }
 
 
-def run_machine_verification(
+def run_verification_funnel(
     root: Path,
     cfg: VerificationConfig,
     changed_files: list[str],
     risk_tier: RiskTier,
+    builder_actor: str,
+    checker_actor: str,
     *,
     scoped: bool = False,
+    invariant_items: tuple[InvariantItem, ...] = (),
     fdir: Path | None = None,
+    design_active: bool = False,
+    checker_review: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run configured L1/L2/L3 verification commands and return compact structured results."""
+    """Execute L1-L4 repository-native verification layers, invariant matrix, and visual evidence scan."""
     l1 = run_shell_layer(cfg.l1_command, root, requires_env=cfg.l1_requires_env)
 
     l2_cmd = cfg.l2_command
@@ -313,8 +306,6 @@ def run_machine_verification(
             verification[key]["checks"] = checks
             if any(row["status"] == "fail" for row in checks):
                 verification[key]["status"] = "fail"
-        if layer.status == "fail" and layer.details.get("stderr_tail"):
-            verification[key]["stderr_tail"] = layer.details["stderr_tail"]
     if l2_is_scoped:
         verification["l2_invariants_property_tests"].update(scoped=True, matched_rules=l2_scoped_rules)
 
@@ -327,32 +318,6 @@ def run_machine_verification(
             mutation["mutation_gate_error"] = (
                 f"mutation_kill_rate {kill_rate:.2f} outside [{cfg.mutation_min_kill_rate:.2f}, 1]"
             )
-    return verification
-
-
-def run_verification_funnel(
-    root: Path,
-    cfg: VerificationConfig,
-    changed_files: list[str],
-    risk_tier: RiskTier,
-    builder_actor: str,
-    checker_actor: str,
-    *,
-    scoped: bool = False,
-    invariant_items: tuple[InvariantItem, ...] = (),
-    fdir: Path | None = None,
-    design_active: bool = False,
-    checker_review: dict[str, Any] | None = None,
-    precomputed_layers: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Execute L1-L4 repository-native verification layers, invariant matrix, and visual evidence scan."""
-    verification = (
-        dict(precomputed_layers)
-        if precomputed_layers is not None
-        else run_machine_verification(
-            root, cfg, changed_files, risk_tier, scoped=scoped, fdir=fdir
-        )
-    )
 
     # L4: Transparent audit of protected invariant paths (no artificial CLI approval blocker)
     touched_invariants = [f for f in changed_files if matches_any(f, cfg.protected_invariant_paths)]

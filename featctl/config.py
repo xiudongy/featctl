@@ -24,13 +24,6 @@ class ForgeConfig:
 
 
 @dataclass(frozen=True)
-class WorktreeConfig:
-    fetch_base: bool = True
-    setup_command: str = ""
-    setup_timeout_sec: int = 120
-
-
-@dataclass(frozen=True)
 class PreviewConfig:
     provider: str = "command"
     up_command: str = ""
@@ -48,7 +41,6 @@ class VerificationConfig:
     l2_requires_env: tuple[str, ...] = ()
     l3_requires_env: tuple[str, ...] = ()
     scoped_test_map: tuple[tuple[str, str], ...] = ()
-    require_configured_for_tier2: bool = False
     mutation_min_kill_rate: float = 0.80
     protected_invariant_paths: tuple[str, ...] = ("tests/invariants/**", "ontology/**")
     migration_paths: tuple[str, ...] = ("migrations/**", "**/migrations/**", "alembic/versions/**")
@@ -81,7 +73,6 @@ class RiskRulesConfig:
 class CheckerConfig:
     command: str = ""
     enforce: bool = False
-    run_verification: bool = False
     timeout_sec: int = 600
 
 
@@ -89,7 +80,6 @@ class CheckerConfig:
 class Settings:
     version: int = 2
     forge: ForgeConfig = field(default_factory=ForgeConfig)
-    worktree: WorktreeConfig = field(default_factory=WorktreeConfig)
     preview: PreviewConfig = field(default_factory=PreviewConfig)
     verification: VerificationConfig = field(default_factory=VerificationConfig)
     risk_rules: RiskRulesConfig = field(default_factory=RiskRulesConfig)
@@ -104,11 +94,6 @@ provider = "{provider}"       # "github" | "gitlab" | "local"
 auto_merge = "off"            # Hard-enforced; any other value fails validation
 base_branch = "main"
 
-[worktree]
-fetch_base = true             # Fetch origin/<base_branch> before branching a new worktree
-setup_command = ""            # Optional non-interactive worktree bootstrap hook
-setup_timeout_sec = 120
-
 [preview]
 provider = "command"
 up_command = ""               # e.g. "./scripts/preview-up.sh"
@@ -122,7 +107,6 @@ l3_e2e_command = ""           # e.g. "pytest tests/e2e"
 l1_requires_env = []          # e.g. ["CLOUDFLARE_API_TOKEN"]
 l2_requires_env = []
 l3_requires_env = []
-require_configured_for_tier2 = false
 mutation_min_kill_rate = 0.80
 protected_invariant_paths = ["tests/invariants/**", "ontology/**"]
 migration_paths = ["migrations/**", "**/migrations/**", "alembic/versions/**"]
@@ -140,7 +124,6 @@ tier2_paths = ["migrations/**", "api/schema/**", "openapi/**"]
 [checker]
 command = ""                  # e.g. "codex exec --full-auto - < $FEATCTL_PROMPT_PATH"
 enforce = false               # Set true to block `featctl ship` until Checker approves HEAD
-run_verification = false      # Set true to run L1/L2/L3 during `featctl check --pack`
 timeout_sec = 600
 """
 
@@ -194,9 +177,6 @@ def load_settings(root: Path) -> Settings:
         raise FeatctlError("forge.auto_merge must remain 'off'; featctl never auto-merges pull requests.")
     base_branch = str(f_raw.get("base_branch", "main")).strip() or "main"
 
-    w_raw = raw.get("worktree", {})
-    if not isinstance(w_raw, dict):
-        raise FeatctlError("Config section '[worktree]' must be a table.")
     p_raw = raw.get("preview", {})
     v_raw = raw.get("verification", {})
     r_raw = raw.get("risk_rules", {})
@@ -214,7 +194,6 @@ def load_settings(root: Path) -> Settings:
             f"expected one of {sorted(VALID_VISUAL_MODES)}."
         )
 
-    defaults_w = WorktreeConfig()
     defaults_v = VerificationConfig()
     defaults_r = RiskRulesConfig()
     defaults_c = CheckerConfig()
@@ -222,14 +201,6 @@ def load_settings(root: Path) -> Settings:
     return Settings(
         version=int(version),
         forge=ForgeConfig(provider=provider, auto_merge="off", base_branch=base_branch),
-        worktree=WorktreeConfig(
-            fetch_base=_as_bool(w_raw.get("fetch_base", defaults_w.fetch_base), "worktree.fetch_base"),
-            setup_command=str(w_raw.get("setup_command", defaults_w.setup_command)),
-            setup_timeout_sec=_as_positive_int(
-                w_raw.get("setup_timeout_sec", defaults_w.setup_timeout_sec),
-                "worktree.setup_timeout_sec",
-            ),
-        ),
         preview=PreviewConfig(
             provider=str(p_raw.get("provider", "command")),
             up_command=str(p_raw.get("up_command", "")),
@@ -247,10 +218,6 @@ def load_settings(root: Path) -> Settings:
             scoped_test_map=_as_str_map_tuple(
                 v_raw.get("scoped_test_map", {}),
                 "verification.scoped_test_map",
-            ),
-            require_configured_for_tier2=_as_bool(
-                v_raw.get("require_configured_for_tier2", defaults_v.require_configured_for_tier2),
-                "verification.require_configured_for_tier2",
             ),
             mutation_min_kill_rate=min_kill,
             protected_invariant_paths=_as_str_tuple(
@@ -286,10 +253,6 @@ def load_settings(root: Path) -> Settings:
             enforce=_as_bool(
                 c_raw.get("enforce", defaults_c.enforce),
                 "checker.enforce",
-            ),
-            run_verification=_as_bool(
-                c_raw.get("run_verification", defaults_c.run_verification),
-                "checker.run_verification",
             ),
             timeout_sec=_as_positive_int(
                 c_raw.get("timeout_sec", defaults_c.timeout_sec),

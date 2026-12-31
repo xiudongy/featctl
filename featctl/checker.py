@@ -28,90 +28,16 @@ _TEST_FILE_RE = re.compile(
     re.IGNORECASE,
 )
 
-_DOMAIN_PROBES: dict[str, tuple[str, list[str]]] = {
-    "ui_web": (
-        "UI, Templates & Browser Sandbox",
-        [
-            "HTML/attribute escaping & URL scheme blocking (`javascript:`, `vbscript:`, `data:`) plus double-escaping checks on `&` query params.",
-            "CSP / iframe sandbox isolation (`allow-same-origin` absent where unintended, zero forbidden storage calls, CORS/asset fetches).",
-            "Initial hydration / async load races (e.g. external theme or state set before fetch completes) and optimistic UI vs reloaded server state.",
-            "Responsive layout (zero horizontal overflow on mobile 320–390px and desktop), empty/filtered states, and dark/light icon parity.",
-        ],
-    ),
-    "data_migrations": (
-        "Database, Migrations & Persistence",
-        [
-            "Migration sequence uniqueness, backward compatibility with existing rows (nullable defaults), and rollback safety.",
-            "Atomic failure behavior: invalid or conflicting writes leave zero partial/dirty rows or orphaned blobs.",
-            "Authorization/visibility predicates applied before SQL `LIMIT`/pagination/totals so inaccessible rows do not distort counts.",
-        ],
-    ),
-    "api_auth": (
-        "API, Auth, RPC & Boundaries",
-        [
-            "Authn/authz & token scope enforcement, cross-tenant/cross-workspace isolation, and method/route boundaries.",
-            "Path traversal, percent-encoding (`%2e%2e`, malformed `%`), URL normalization (`.`/`..`), and payload/byte-size hard limits.",
-            "Pagination (`limit`/`offset`/cursor) combined with concurrent mutations (create/delete/update) and conflict (409) handling.",
-        ],
-    ),
-    "cli_scripts": (
-        "CLI, Scripts & Automation",
-        [
-            "Non-zero exit codes on failures, symlink/path-escape guards, and deterministic idempotent re-runs.",
-            "Clean teardown of child processes, temp directories, and detached worktrees even on error/timeout.",
-        ],
-    ),
-}
-
-
-def route_adversarial_probes(changed_files: list[str], outcome: OutcomeDoc) -> list[str]:
-    """Select domain-specific adversarial probe categories from changed files and spec text."""
-    lower_files = [f.lower() for f in changed_files]
-    spec_text = " ".join([outcome.title, *outcome.outcomes, *outcome.invariants]).lower()
-    domains: list[str] = []
-
-    if any(
-        f.endswith((".html", ".css", ".scss", ".jsx", ".tsx", ".vue", ".svelte"))
-        or any(seg in f for seg in ("/pages/", "/templates/", "/static/", "/components/", "/views/", "usercontent"))
-        for f in lower_files
-    ) or any(kw in spec_text for kw in ("csp", "sandbox", "iframe", "xss", "viewport", "markdown", "modal", "dialog")):
-        domains.append("ui_web")
-
-    if any(
-        f.endswith(".sql")
-        or any(seg in f for seg in ("migration", "alembic", "prisma", "schema", "repository", "storage"))
-        for f in lower_files
-    ) or any(kw in spec_text for kw in ("migration", "d1", "postgres", "sqlite", "transaction", "sql")):
-        domains.append("data_migrations")
-
-    if any(
-        any(seg in f for seg in ("/api/", "/routes", "/auth", "/mcp/", "endpoint", "controller", "handler", "webhook"))
-        for f in lower_files
-    ) or any(kw in spec_text for kw in ("http", "api", "mcp", "token", "404", "400", "403", "409", "pagination")):
-        domains.append("api_auth")
-
-    if any(
-        any(seg in f for seg in ("cli/", "scripts/", ".github/workflows/", "bin/"))
-        or f.endswith((".sh", ".mjs"))
-        for f in lower_files
-    ):
-        domains.append("cli_scripts")
-
-    return domains
-
 
 def _is_git_ancestor(root: Path, ancestor: str, descendant: str) -> bool:
     if not ancestor or not descendant or ancestor == descendant:
         return False
-    return (
-        subprocess.run(
-            ["git", "merge-base", "--is-ancestor", ancestor, descendant],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    )
+    return subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ancestor, descendant],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    ).returncode == 0
 
 
 def _atomic_write_text(path: Path, text: str) -> str:
@@ -290,76 +216,38 @@ def _render_checker_prompt(pack: dict[str, Any], pack_sha256: str) -> str:
             [
                 "",
                 "## Incremental Follow-up Round",
-                f"- **Previous Reviewed Commit**: `{prev_sha}` (`{inc.get('previous_verdict', 'request_changes')}` by `{inc.get('previous_actor', 'unknown')}`)",
+                f"- **Previous Reviewed Commit**: `{prev_sha}` (`request_changes` by `{inc.get('previous_actor', 'unknown')}`)",
                 f"- **Incremental Diff (`{prev_sha[:12]}..{pack['commit_sha'][:12]}`)**: `{inc['incremental_diff_path']}`",
             ]
         )
-        inc_files = inc.get("incremental_changed_files", [])
-        if inc_files:
-            lines.append("- **Files Changed Since Last Round**: " + ", ".join(f"`{p}`" for p in inc_files))
-        prior_findings = inc.get("prior_findings", [])
-        if prior_findings:
+        if inc.get("incremental_changed_files"):
+            lines.append("- **Files Changed Since Last Round**: " + ", ".join(f"`{p}`" for p in inc["incremental_changed_files"]))
+        if inc.get("prior_findings"):
             lines.extend(["", "### Prior Findings to Re-verify"])
-            for idx, item in enumerate(prior_findings, start=1):
-                sev = item.get("severity", "P2")
+            for idx, item in enumerate(inc["prior_findings"], start=1):
                 loc = f" (`{item['location']}`)" if item.get("location") else ""
                 inv = f" [{item['invariant']}]" if item.get("invariant") else ""
-                lines.append(f"{idx}. **{sev}**{inv}{loc}: {item.get('summary', '')}")
+                lines.append(f"{idx}. **{item.get('severity', 'P2')}**{inv}{loc}: {item.get('summary', '')}")
                 if item.get("repro"):
                     lines.append(f"   - Repro: {item['repro']}")
-        lines.extend(
-            [
-                "",
-                "Focus this follow-up audit on: (1) verifying every prior finding is fixed with a regression test, "
-                "(2) auditing `checker-incremental.patch` for regressions or side effects, and "
-                "(3) inspecting the full diff only where changes spill outside the cited scope.",
-            ]
-        )
-
-    machine_ver = pack.get("machine_verification")
-    if isinstance(machine_ver, dict) and machine_ver.get("layers"):
-        lines.extend(
-            [
-                "",
-                "## Machine Verification Snapshot (Executed by featctl on HEAD)",
-                f"- **Commit Bound**: `{pack['commit_sha'][:12]}` (config sha `{str(machine_ver.get('config_sha256', ''))[:12]}`)",
-            ]
-        )
-        for key, label in (
-            ("l1_static_and_contracts", "L1 Static & Contracts"),
-            ("l2_invariants_property_tests", "L2 Tests"),
-            ("l3_e2e_and_mutation", "L3 E2E / Smoke"),
-        ):
-            info = machine_ver["layers"].get(key, {})
-            if not isinstance(info, dict):
-                continue
-            status = info.get("status", "skipped")
-            dur = f" ({info['duration_ms']}ms)" if info.get("duration_ms") else ""
-            lines.append(f"- **{label}**: `{status}`{dur}")
+        lines.append("")
         lines.append(
-            "Avoid redundantly re-running passing full suites unless probing a suspected regression or flake."
+            "Focus first on verifying every prior finding has a regression test and auditing "
+            "`checker-incremental.patch`; consult `checker-diff.patch` only where changes spill outside scope."
         )
-
-    domains = pack.get("routed_probe_domains", [])
-    probe_lines = [
-        "   - Universal: zero/empty/malformed inputs, exact error codes, weakened assertions, skipped tests, and Non-Goal scope drift.",
-    ]
-    for domain in domains:
-        if domain in _DOMAIN_PROBES:
-            title, bullets = _DOMAIN_PROBES[domain]
-            probe_lines.append(f"   - **{title}**:")
-            for bullet in bullets:
-                probe_lines.append(f"     - {bullet}")
 
     lines.extend(
         [
             "",
             "## Adversarial Audit Protocol",
             "1. Do **NOT** edit tracked repository files or commit changes. Your role is read-only audit + adversarial verification.",
-            "2. Read the approved `outcome.md` (and optional mock) and the committed diff (`checker-incremental.patch` first on follow-up rounds, plus `checker-diff.patch` as needed).",
+            "2. Read the approved `outcome.md` (and optional mock) and committed diff (`checker-incremental.patch` first on follow-up rounds, plus `checker-diff.patch`).",
             "3. Ask: **Which plausible wrong implementation could still pass the Builder's tests?**",
-            "4. Execute concrete adversarial probes against the real implementation (not read-only LGTM), prioritizing these routed areas:",
-            *probe_lines,
+            "4. Execute concrete adversarial probes against the real implementation (not read-only LGTM), covering whichever apply to this diff:",
+            "   - **Boundaries & Input Safety**: zero/empty/max/malformed inputs, escaping & URL/path safety, exact error codes.",
+            "   - **Auth, Isolation & State**: permissions/scopes/sandboxing, async/hydration races, optimistic UI vs reload.",
+            "   - **Persistence & Queries**: atomic failure (zero dirty writes), migration uniqueness/rollback, filtering before pagination/totals.",
+            "   - **Integrity & Scope**: weakened assertions, skipped tests, protected invariants, and Non-Goal drift.",
             "5. Emit a structured JSON verdict (write to `$FEATCTL_RESULT_PATH` if set, or record via `featctl check`):",
             "",
             "```json",
@@ -412,9 +300,6 @@ def build_checker_pack(
     changed_files: list[str],
     visual_artifacts: list[dict[str, Any]],
     prior_review: dict[str, Any] | None = None,
-    since_commit: str = "",
-    full_diff: bool = False,
-    machine_verification: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Generate a deterministic, Builder-rationale-free review pack bound to HEAD and approved inputs."""
     diff_text = run_git(
@@ -429,59 +314,34 @@ def build_checker_pack(
 
     incremental: dict[str, Any] | None = None
     inc_diff_rel = ""
-    if not full_diff:
-        prev_sha = since_commit.strip()
-        prev_verdict = "manual_since"
-        prev_actor = ""
-        prior_findings: list[dict[str, Any]] = []
-        if (
-            not prev_sha
-            and isinstance(prior_review, dict)
-            and str(prior_review.get("verdict", "")).lower() == "request_changes"
-        ):
-            candidate_sha = str(prior_review.get("commit_sha", "")).strip()
-            if candidate_sha and candidate_sha != head_sha:
-                prev_sha = candidate_sha
-                prev_verdict = "request_changes"
-                prev_actor = str(prior_review.get("actor", ""))
-                raw_findings = prior_review.get("findings", [])
-                if isinstance(raw_findings, list):
-                    prior_findings = [f for f in raw_findings if isinstance(f, dict)]
-        if prev_sha:
-            if not _is_git_ancestor(root, prev_sha, head_sha):
-                if since_commit.strip():
-                    raise FeatctlError(
-                        f"--since commit '{prev_sha}' is not an ancestor of HEAD ({head_sha[:12]})."
-                    )
-            else:
-                inc_text = run_git(
-                    root, "diff", "--no-ext-diff", prev_sha, head_sha, "--", ".", ":(exclude).featctl"
-                )
-                inc_names_raw = run_git(
+    if isinstance(prior_review, dict) and str(prior_review.get("verdict", "")).lower() == "request_changes":
+        prev_sha = str(prior_review.get("commit_sha", "")).strip()
+        if _is_git_ancestor(root, prev_sha, head_sha):
+            inc_text = run_git(
+                root, "diff", "--no-ext-diff", prev_sha, head_sha, "--", ".", ":(exclude).featctl"
+            )
+            inc_files = sorted(
+                line.strip()
+                for line in run_git(
                     root, "diff", "--name-only", prev_sha, head_sha, "--", ".", ":(exclude).featctl"
-                )
-                inc_files = sorted(
-                    line.strip()
-                    for line in inc_names_raw.splitlines()
-                    if line.strip() and not line.strip().startswith(".featctl/")
-                )
-                inc_path = fdir / "checker-incremental.patch"
-                inc_sha = _atomic_write_text(
-                    inc_path, inc_text + ("\n" if inc_text and not inc_text.endswith("\n") else "")
-                )
-                inc_diff_rel = inc_path.relative_to(root).as_posix()
-                incremental = {
-                    "previous_commit_sha": prev_sha,
-                    "previous_verdict": prev_verdict,
-                    "previous_actor": prev_actor,
-                    "incremental_diff_path": inc_diff_rel,
-                    "incremental_diff_sha256": inc_sha,
-                    "incremental_changed_files": inc_files,
-                    "prior_findings": prior_findings,
-                }
+                ).splitlines()
+                if line.strip() and not line.strip().startswith(".featctl/")
+            )
+            inc_path = fdir / "checker-incremental.patch"
+            inc_sha = _atomic_write_text(
+                inc_path, inc_text + ("\n" if inc_text and not inc_text.endswith("\n") else "")
+            )
+            inc_diff_rel = inc_path.relative_to(root).as_posix()
+            incremental = {
+                "previous_commit_sha": prev_sha,
+                "previous_actor": str(prior_review.get("actor", "")),
+                "incremental_diff_path": inc_diff_rel,
+                "incremental_diff_sha256": inc_sha,
+                "incremental_changed_files": inc_files,
+                "prior_findings": [f for f in prior_review.get("findings", []) if isinstance(f, dict)],
+            }
 
     test_files = [f for f in changed_files if _TEST_FILE_RE.search(f)]
-    routed_domains = route_adversarial_probes(changed_files, outcome)
     pack: dict[str, Any] = {
         "schema_version": 2,
         "feature_id": outcome.feature_id,
@@ -502,7 +362,6 @@ def build_checker_pack(
         "verification_plan": list(outcome.verification),
         "changed_files": changed_files,
         "test_files": test_files,
-        "routed_probe_domains": routed_domains,
         "visual_artifacts": visual_artifacts,
         "diff_path": diff_path.relative_to(root).as_posix(),
         "diff_sha256": diff_sha256,
@@ -511,8 +370,6 @@ def build_checker_pack(
     }
     if incremental is not None:
         pack["incremental"] = incremental
-    if machine_verification is not None:
-        pack["machine_verification"] = machine_verification
 
     pack_path = fdir / "checker-pack.json"
     pack_sha256 = atomic_write_json(pack_path, pack)
@@ -528,7 +385,6 @@ def build_checker_pack(
         "diff_path": diff_path.relative_to(root).as_posix(),
         "diff_sha256": diff_sha256,
         "prompt_path": prompt_path.relative_to(root).as_posix(),
-        "routed_probe_domains": routed_domains,
     }
     if inc_diff_rel:
         out["incremental_diff_path"] = inc_diff_rel
@@ -765,9 +621,6 @@ def run_isolated_checker(
     builder_actor: str,
     actor_override: str = "",
     prior_review: dict[str, Any] | None = None,
-    since_commit: str = "",
-    full_diff: bool = False,
-    machine_verification: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run an isolated Checker command inside a temporary detached git worktree at HEAD."""
     if not command.strip():
@@ -787,9 +640,6 @@ def run_isolated_checker(
         changed_files=changed_files,
         visual_artifacts=visual_artifacts,
         prior_review=prior_review,
-        since_commit=since_commit,
-        full_diff=full_diff,
-        machine_verification=machine_verification,
     )
 
     with tempfile.TemporaryDirectory(prefix="featctl-checker-") as tmp_dir:

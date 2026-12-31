@@ -37,7 +37,6 @@ from featctl.checker import (
     validate_checker_actor,
 )
 from featctl.config import DEFAULT_TOML, classify_risk, explain_risk, load_settings
-from featctl.detect import render_detected_toml
 from featctl.evidence import artifact_digest, design_inputs, digest, snapshot, snapshot_changes
 from featctl.forge import (
     get_forge,
@@ -54,13 +53,7 @@ from featctl.forge import (
     verify_remote,
 )
 from featctl.outcome import parse_outcome, scaffold_outcome
-from featctl.verify import (
-    collect_visual_evidence,
-    run_machine_verification,
-    run_shell_layer,
-    run_verification_funnel,
-    scan_privacy,
-)
+from featctl.verify import collect_visual_evidence, run_shell_layer, run_verification_funnel, scan_privacy
 
 RUNTIME_SKILL_DIRS: dict[str, Path] = {
     "claude": Path(".claude/commands/featctl"),
@@ -170,18 +163,8 @@ def _update_design_stage(
 def cmd_init(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     cfg_path = root / ".featctl.toml"
     created_cfg = False
-    detected: dict[str, Any] | None = None
     if not cfg_path.exists() or args.force:
-        if args.detect:
-            rendered, detected = render_detected_toml(
-                root, provider=args.forge, enforce_checker=args.enforce_checker
-            )
-            cfg_path.write_text(rendered, encoding="utf-8")
-        else:
-            rendered = DEFAULT_TOML.format(provider=args.forge)
-            if args.enforce_checker:
-                rendered = rendered.replace("enforce = false", "enforce = true", 1)
-            cfg_path.write_text(rendered, encoding="utf-8")
+        cfg_path.write_text(DEFAULT_TOML.format(provider=args.forge), encoding="utf-8")
         created_cfg = True
 
     gitignore = root / ".gitignore"
@@ -194,16 +177,13 @@ def cmd_init(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     if args.runtime:
         installed_skill = _install_skill(root, args.runtime)
 
-    out: dict[str, Any] = {
+    return {
         "command": "init",
         "config_path": str(cfg_path.relative_to(root)),
         "config_written": created_cfg,
         "forge": args.forge,
         "skill_installed": installed_skill or None,
     }
-    if detected is not None:
-        out["detected"] = detected
-    return out
 
 
 def cmd_new(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -215,32 +195,12 @@ def cmd_new(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     target_root = root
     worktree_created = ""
     base_resolution: dict[str, Any] | None = None
-    setup_result: dict[str, Any] | None = None
     if args.worktree:
         wt_path = root / ".featctl" / "worktrees" / args.feature_id
-        should_fetch = settings.worktree.fetch_base and not args.no_fetch
-        resolved_base, base_resolution = git_resolve_fresh_base(root, base_ref, fetch=should_fetch)
-        existed = wt_path.exists()
+        resolved_base, base_resolution = git_resolve_fresh_base(root, base_ref, fetch=not args.no_fetch)
         git_create_worktree(root, branch_name=branch_name, worktree_path=wt_path, base_ref=resolved_base)
         target_root = wt_path
         worktree_created = str(wt_path)
-        if not existed and settings.worktree.setup_command.strip():
-            proc = subprocess.run(
-                ["bash", "-lc", settings.worktree.setup_command],
-                cwd=wt_path,
-                env={**os.environ, "CI": "1", "FEATCTL_FEATURE_ID": args.feature_id},
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=settings.worktree.setup_timeout_sec,
-                check=False,
-            )
-            if proc.returncode != 0:
-                tail = (proc.stderr.strip() or proc.stdout.strip())[-400:]
-                raise FeatctlError(
-                    f"worktree.setup_command failed (exit {proc.returncode}): {tail or 'no output'}"
-                )
-            setup_result = {"status": "pass", "exit_code": 0}
 
     fdir = _feature_dir(target_root, args.feature_id)
     outcome_path = fdir / "outcome.md"
@@ -266,8 +226,6 @@ def cmd_new(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     }
     if base_resolution is not None:
         out["base_resolution"] = base_resolution
-    if setup_result is not None:
-        out["worktree_setup"] = setup_result
     return out
 
 
@@ -404,21 +362,6 @@ def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     if has_session_verdict and explicit_command:
         raise FeatctlError("Do not combine --command with --verdict or --result-file.")
 
-    machine_verification: dict[str, Any] | None = None
-    if (
-        (args.pack or explicit_command or settings.checker.command.strip())
-        and not has_session_verdict
-        and (args.verify or settings.checker.run_verification)
-    ):
-        layers = run_machine_verification(
-            root, settings.verification, changed, risk_tier, fdir=fdir
-        )
-        machine_verification = {
-            "commit_sha": head_sha,
-            "config_sha256": snap["config_sha256"],
-            "layers": layers,
-        }
-
     if args.pack:
         pack_info = build_checker_pack(
             root=root,
@@ -434,9 +377,6 @@ def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             changed_files=changed,
             visual_artifacts=visual["items"],
             prior_review=prior_review,
-            since_commit=args.since,
-            full_diff=args.full,
-            machine_verification=machine_verification,
         )
         out_pack: dict[str, Any] = {
             "command": "check",
@@ -448,12 +388,9 @@ def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             "pack_sha256": pack_info["pack_sha256"],
             "diff_path": pack_info["diff_path"],
             "prompt_path": pack_info["prompt_path"],
-            "routed_probe_domains": pack_info["routed_probe_domains"],
         }
         if pack_info.get("incremental_diff_path"):
             out_pack["incremental_diff_path"] = pack_info["incremental_diff_path"]
-        if machine_verification is not None:
-            out_pack["machine_verification"] = machine_verification
         return out_pack
 
     if has_session_verdict:
@@ -532,9 +469,6 @@ def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             builder_actor=builder_actor,
             actor_override=args.actor,
             prior_review=prior_review,
-            since_commit=args.since,
-            full_diff=args.full,
-            machine_verification=machine_verification,
         )
         return {
             "command": "check",
@@ -616,19 +550,6 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
     checker_actor = str(checker_review.get("actor", "")) if checker_review.get("verdict") == "approve" else ""
 
-    precomputed_layers: dict[str, Any] | None = None
-    if args.reuse_pack_verification and not args.scoped and not before["worktree_dirty"]:
-        pack_obj = safe_read_json(fdir / "checker-pack.json")
-        mv = pack_obj.get("machine_verification")
-        if (
-            isinstance(mv, dict)
-            and pack_obj.get("commit_sha") == head_sha
-            and mv.get("commit_sha") == head_sha
-            and mv.get("config_sha256") == before["config_sha256"]
-            and isinstance(mv.get("layers"), dict)
-        ):
-            precomputed_layers = mv["layers"]
-
     verification = run_verification_funnel(
         root=root,
         cfg=settings.verification,
@@ -641,7 +562,6 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         fdir=fdir,
         design_active=bool(mock),
         checker_review=checker_review,
-        precomputed_layers=precomputed_layers,
     )
     verification["merge_preflight"] = git_check_merge_and_migrations(
         root,
@@ -722,15 +642,16 @@ def cmd_ship(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         review_inputs=review_inputs_from_snapshot(current),
         fdir=fdir,
     )
-    ship_changed = git_changed_files(root, base, include_working_tree=False)
-    live_preflight = git_check_merge_and_migrations(
-        root,
-        base_ref=base,
-        head_sha=current["head"],
-        changed_files=ship_changed,
-        migration_paths=settings.verification.migration_paths,
-    )
-    live_verification = {**verification, "merge_preflight": live_preflight}
+    live_verification = {
+        **verification,
+        "merge_preflight": git_check_merge_and_migrations(
+            root,
+            base_ref=base,
+            head_sha=current["head"],
+            changed_files=git_changed_files(root, base, include_working_tree=False),
+            migration_paths=settings.verification.migration_paths,
+        ),
+    }
     blockers = evaluate_ship_gates(
         bundle["risk_tier"],
         bundle["preview"],
@@ -831,8 +752,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_init = sub.add_parser("init", help="Initialize .featctl.toml and optional agent Skill Pack")
     p_init.add_argument("--runtime", choices=sorted(RUNTIME_SKILL_DIRS), default="")
     p_init.add_argument("--forge", choices=["github", "gitlab", "local"], default="github")
-    p_init.add_argument("--detect", action="store_true", help="Auto-detect repository verification scripts and migration paths")
-    p_init.add_argument("--enforce-checker", action="store_true", help="Set [checker].enforce = true in generated .featctl.toml")
     p_init.add_argument("--force", action="store_true")
 
     p_new = sub.add_parser("new", help="Scaffold outcome.md and optionally create an isolated git worktree")
@@ -864,9 +783,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_chk.add_argument("feature_id")
     p_chk.add_argument("--base", default="")
     p_chk.add_argument("--pack", action="store_true", help="Emit checker-pack.json, checker-diff.patch, and checker-prompt.md")
-    p_chk.add_argument("--since", default="", help="Emit incremental diff since this ancestor commit alongside the full diff")
-    p_chk.add_argument("--full", action="store_true", help="Force full diff review pack even when a prior request_changes exists")
-    p_chk.add_argument("--verify", action="store_true", help="Run configured L1/L2/L3 verification and embed commit-bound results in checker-pack.json")
     p_chk.add_argument("--command", default="", help="Run an isolated Checker command in a temporary detached worktree at HEAD")
     p_chk.add_argument("--timeout", type=int, default=None, help="Timeout in seconds for isolated Checker command")
     p_chk.add_argument("--verdict", choices=["approve", "request_changes"], default="", help="Record independent session verdict")
@@ -881,7 +797,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_bun.add_argument("feature_id")
     p_bun.add_argument("--base", default="")
     p_bun.add_argument("--scoped", action="store_true", help="Use verification.scoped_test_map for fast L2 inner loop")
-    p_bun.add_argument("--reuse-pack-verification", action="store_true", help="Reuse commit-bound L1/L2/L3 results already executed in checker-pack.json")
     p_bun.add_argument("--explain", action="store_true", help="Print detailed risk-rule matching explanation")
     p_bun.add_argument("--committed-only", action="store_true", help="Only inspect committed diff (ignore working tree)")
     p_bun.add_argument("--checker-approve", action="store_true")

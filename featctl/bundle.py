@@ -87,8 +87,7 @@ def evaluate_ship_gates(
 ) -> list[str]:
     """Return a minimal list of blocking reasons preventing shipment under the active risk tier."""
     blockers: list[str] = []
-    active_settings = settings or Settings()
-    cfg = active_settings.checker
+    cfg = (settings or Settings()).checker
 
     for layer_key in (
         "l1_static_and_contracts",
@@ -99,20 +98,18 @@ def evaluate_ship_gates(
         if verification.get(layer_key, {}).get("status") == "fail":
             blockers.append(f"Verification layer failed: {layer_key}")
 
-    merge_preflight = verification.get("merge_preflight")
-    if isinstance(merge_preflight, dict) and merge_preflight.get("status") == "fail":
-        conflict_files = merge_preflight.get("conflict_files") or []
-        if conflict_files:
+    preflight = verification.get("merge_preflight")
+    if isinstance(preflight, dict) and preflight.get("status") == "fail":
+        if preflight.get("conflict_files"):
             blockers.append(
-                f"Merge conflict against {merge_preflight.get('target_ref', 'base')}: "
-                + ", ".join(str(p) for p in conflict_files[:5])
+                f"Merge conflict against {preflight.get('target_ref', 'base')}: "
+                + ", ".join(str(p) for p in preflight["conflict_files"][:5])
             )
-        collisions = merge_preflight.get("migration_collisions") or []
-        if collisions:
-            summary = ", ".join(
-                f"{c.get('directory', '')}/{c.get('prefix', '')}_*" for c in collisions[:3]
+        if preflight.get("migration_collisions"):
+            blockers.append(
+                "Duplicate migration sequence prefix: "
+                + ", ".join(f"{c['directory']}/{c['prefix']}_*" for c in preflight["migration_collisions"][:3])
             )
-            blockers.append(f"Duplicate migration sequence prefix detected: {summary}")
 
     if verification.get("input_changes"):
         blockers.append("Verification inputs changed or dirty: " + ", ".join(verification["input_changes"]))
@@ -136,17 +133,6 @@ def evaluate_ship_gates(
     visual = verification.get("visual_evidence")
     if isinstance(visual, dict) and visual.get("status") == "missing":
         blockers.append("UI changes require screenshot or video evidence under .featctl/<id>/artifacts/.")
-
-    if (
-        risk_tier == "tier_2"
-        and active_settings.verification.require_configured_for_tier2
-        and verification.get("l1_static_and_contracts", {}).get("status") == "skipped"
-        and verification.get("l2_invariants_property_tests", {}).get("status") == "skipped"
-    ):
-        blockers.append(
-            "tier_2 requires configured L1 or L2 verification (`verification.require_configured_for_tier2 = true`); "
-            "run `featctl init --detect`."
-        )
 
     if risk_tier == "tier_3":
         l2_info = verification.get("l2_invariants_property_tests", {})
@@ -179,27 +165,18 @@ def compute_bundle_warnings(
     verification: dict[str, Any],
     checker_review: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Return non-blocking warnings that expose silent coverage or configuration gaps."""
+    """Surface silent configuration or coverage gaps without breaking unconfigured repos."""
     warnings: list[str] = []
-    l1_s = verification.get("l1_static_and_contracts", {}).get("status")
-    l2_s = verification.get("l2_invariants_property_tests", {}).get("status")
-    l3_s = verification.get("l3_e2e_and_mutation", {}).get("status")
-    if risk_tier in ("tier_2", "tier_3") and all(s == "skipped" for s in (l1_s, l2_s, l3_s)):
-        warnings.append(
-            "L1/L2/L3 verification commands are all unconfigured (skipped). "
-            "Run `featctl init --detect` to populate .featctl.toml."
-        )
+    layers = ("l1_static_and_contracts", "l2_invariants_property_tests", "l3_e2e_and_mutation")
+    if risk_tier in ("tier_2", "tier_3") and all(verification.get(k, {}).get("status") == "skipped" for k in layers):
+        warnings.append("L1/L2/L3 verification commands are all unconfigured (skipped) in .featctl.toml.")
     matrix = verification.get("invariant_matrix", {})
     if isinstance(matrix, dict) and matrix.get("total", 0) > 0 and matrix.get("covered", 0) == 0:
-        warnings.append(
-            "0% of declared invariants are linked to changed tests or passing Checker probes."
-        )
+        warnings.append("0% of declared invariants are linked to changed tests or passing Checker probes.")
     if risk_tier in ("tier_2", "tier_3") and not (
         isinstance(checker_review, dict) and checker_review.get("verdict") == "approve"
     ):
-        warnings.append(
-            "No active Independent Checker approval recorded for this commit."
-        )
+        warnings.append("No active Independent Checker approval recorded for this commit.")
     return warnings
 
 
@@ -242,7 +219,6 @@ def build_evidence_bundle(
         checker_review=checker_review,
         settings=settings,
     )
-    warnings = compute_bundle_warnings(risk_tier, verification, checker_review)
     bundle: dict[str, Any] = {
         "schema_version": 5,
         "verification_plan": list(outcome.verification),
@@ -268,7 +244,7 @@ def build_evidence_bundle(
         },
         "ready_to_ship": len(blockers) == 0,
         "blockers": blockers,
-        "warnings": warnings,
+        "warnings": compute_bundle_warnings(risk_tier, verification, checker_review),
     }
     if risk_explanation is not None:
         bundle["risk_explanation"] = risk_explanation
@@ -331,9 +307,7 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
         lines.append(f"- **Live Preview**: {preview['url']}{smoke_tag}")
 
     if bundle.get("warnings"):
-        lines.extend(["", "### Warnings"])
-        for w in bundle["warnings"]:
-            lines.append(f"- {w}")
+        lines.extend(["", "### Warnings", *(f"- {w}" for w in bundle["warnings"])])
 
     if bundle.get("agent_summary"):
         lines.extend(["", "### Agent assessment", bundle["agent_summary"]])
@@ -404,12 +378,7 @@ def render_decision_markdown(bundle: dict[str, Any], evidence_sha256: str) -> st
 
     preflight = ver.get("merge_preflight")
     if isinstance(preflight, dict) and preflight.get("status") not in (None, "skipped"):
-        lines.extend(
-            [
-                "",
-                f"- **Merge & Migration Preflight** (`{preflight.get('target_ref', 'base')}`): `{preflight['status']}`",
-            ]
-        )
+        lines.extend(["", f"- **Merge & Migration Preflight** (`{preflight.get('target_ref', 'base')}`): `{preflight['status']}`"])
 
     lines.extend(
         [

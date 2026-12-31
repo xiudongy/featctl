@@ -104,73 +104,29 @@ def verify_remote(root: Path, branch: str, base: str, head: str, merge_base: str
         raise FeatctlError(f"Target origin/{remote_base} changed. Fetch and re-run bundle.")
 
 
-def git_resolve_fresh_base(
-    root: Path,
-    base_ref: str,
-    *,
-    fetch: bool = True,
-    timeout_sec: int = 15,
-) -> tuple[str, dict[str, Any]]:
-    """Resolve the freshest start ref for a new worktree, optionally fetching origin/<base>."""
-    info: dict[str, Any] = {
-        "requested_base": base_ref,
-        "resolved_base": base_ref,
-        "fetched": False,
-    }
-    if not fetch:
-        return base_ref, info
-
-    has_origin = (
-        subprocess.run(
-            ["git", "remote", "get-url", "origin"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        ).returncode
-        == 0
+def _git_ok(root: Path, *args: str, timeout: int | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args], cwd=root, capture_output=True, text=True, timeout=timeout, check=False
     )
-    if not has_origin:
-        return base_ref, info
 
+
+def git_resolve_fresh_base(root: Path, base_ref: str, *, fetch: bool = True) -> tuple[str, dict[str, Any]]:
+    """Fetch origin/<base> when available so new worktrees start from an up-to-date base."""
+    info: dict[str, Any] = {"requested_base": base_ref, "resolved_base": base_ref, "fetched": False}
+    if not fetch or _git_ok(root, "remote", "get-url", "origin").returncode != 0:
+        return base_ref, info
     remote_branch = normalize_remote_ref(base_ref)
+    remote_ref = f"origin/{remote_branch}"
     try:
-        proc = subprocess.run(
-            ["git", "fetch", "--quiet", "origin", remote_branch],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            timeout=timeout_sec,
-            check=False,
-        )
+        proc = _git_ok(root, "fetch", "--quiet", "origin", remote_branch, timeout=15)
     except subprocess.TimeoutExpired:
-        info["warning"] = (
-            f"Timed out fetching origin/{remote_branch}; branching from local '{base_ref}' which may be stale."
-        )
+        info["warning"] = f"Timed out fetching {remote_ref}; branched from local '{base_ref}'."
         return base_ref, info
-
-    if proc.returncode == 0:
-        remote_ref = f"origin/{remote_branch}"
-        has_ref = (
-            subprocess.run(
-                ["git", "rev-parse", "--verify", "--quiet", remote_ref],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                check=False,
-            ).returncode
-            == 0
-        )
-        if has_ref:
-            info["fetched"] = True
-            info["resolved_base"] = remote_ref
-            return remote_ref, info
-    else:
-        detail = (proc.stderr or proc.stdout).strip().splitlines()[:1]
-        reason = f" ({detail[0]})" if detail else ""
-        info["warning"] = (
-            f"Could not fetch origin/{remote_branch}{reason}; branching from local '{base_ref}' which may be stale."
-        )
+    if proc.returncode == 0 and _git_ok(root, "rev-parse", "--verify", "--quiet", remote_ref).returncode == 0:
+        info.update(fetched=True, resolved_base=remote_ref)
+        return remote_ref, info
+    detail = (proc.stderr or proc.stdout).strip().splitlines()[:1]
+    info["warning"] = f"Could not fetch {remote_ref}{f' ({detail[0]})' if detail else ''}; branched from local '{base_ref}'."
     return base_ref, info
 
 
@@ -182,87 +138,46 @@ def git_check_merge_and_migrations(
     changed_files: list[str],
     migration_paths: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Read-only check for merge conflicts (via git merge-tree) and duplicate migration prefixes."""
-    target_ref = base_ref
-    remote_candidate = f"origin/{normalize_remote_ref(base_ref)}"
-    if (
-        base_ref != remote_candidate
-        and subprocess.run(
-            ["git", "rev-parse", "--verify", "--quiet", remote_candidate],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    ):
-        target_ref = remote_candidate
-
-    proc = subprocess.run(
-        ["git", "merge-tree", "--write-tree", "--name-only", target_ref, head_sha],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
+    """Read-only merge-tree conflict check and duplicate migration prefix check for branch-touched files."""
+    remote_ref = f"origin/{normalize_remote_ref(base_ref)}"
+    target_ref = (
+        remote_ref
+        if base_ref != remote_ref and _git_ok(root, "rev-parse", "--verify", "--quiet", remote_ref).returncode == 0
+        else base_ref
     )
-    result: dict[str, Any] = {
-        "target_ref": target_ref,
-        "status": "pass",
-        "conflict_files": [],
-        "migration_collisions": [],
-    }
-
-    tree_sha = ""
-    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-    if lines and re.fullmatch(r"[0-9a-f]{40}", lines[0]):
-        tree_sha = lines[0]
+    proc = _git_ok(root, "merge-tree", "--write-tree", "--name-only", target_ref, head_sha)
+    result: dict[str, Any] = {"target_ref": target_ref, "status": "pass", "conflict_files": [], "migration_collisions": []}
+    lines = proc.stdout.splitlines()
+    tree_sha = lines[0].strip() if lines and re.fullmatch(r"[0-9a-f]{40}", lines[0].strip()) else ""
 
     if proc.returncode != 0:
-        # With --write-tree --name-only, lines after tree SHA up to blank/CONFLICT messages list conflicted files.
+        if "unknown option" in (proc.stderr or "").lower():
+            return {**result, "status": "skipped", "reason": "git merge-tree --write-tree unavailable"}
         conflicts: list[str] = []
-        for raw_line in proc.stdout.splitlines()[1:]:
-            stripped = raw_line.strip()
-            if not stripped:
+        for line in lines[1:]:
+            item = line.strip()
+            if not item:
                 break
-            if stripped.startswith("CONFLICT"):
-                continue
-            conflicts.append(stripped)
-        if not conflicts and "unknown option" in (proc.stderr or "").lower():
-            result["status"] = "skipped"
-            result["reason"] = "git merge-tree --write-tree unavailable"
-            return result
-        result["status"] = "fail"
-        result["conflict_files"] = sorted(set(conflicts))
-    elif tree_sha:
-        # Inspect merged tree for duplicate numeric migration prefixes in the same directory.
-        ls_proc = subprocess.run(
-            ["git", "ls-tree", "-r", "--name-only", tree_sha],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if ls_proc.returncode == 0 and migration_paths:
+            if not item.startswith("CONFLICT"):
+                conflicts.append(item)
+        return {**result, "status": "fail", "conflict_files": sorted(set(conflicts))}
+
+    if tree_sha and migration_paths:
+        ls_proc = _git_ok(root, "ls-tree", "-r", "--name-only", tree_sha)
+        if ls_proc.returncode == 0:
             changed_set = set(changed_files)
-            by_dir_prefix: dict[tuple[str, str], list[str]] = {}
-            for path_str in ls_proc.stdout.splitlines():
-                rel = path_str.strip()
-                if not rel or not matches_any(rel, migration_paths):
-                    continue
-                p = Path(rel)
-                m = _MIGRATION_PREFIX_RE.match(p.name)
-                if not m:
-                    continue
-                key = (p.parent.as_posix(), m.group(1))
-                by_dir_prefix.setdefault(key, []).append(rel)
+            grouped: dict[tuple[str, str], list[str]] = {}
+            for raw in ls_proc.stdout.splitlines():
+                rel = raw.strip()
+                if rel and matches_any(rel, migration_paths) and (m := _MIGRATION_PREFIX_RE.match(Path(rel).name)):
+                    grouped.setdefault((Path(rel).parent.as_posix(), m.group(1)), []).append(rel)
             collisions = [
-                {"directory": directory, "prefix": prefix, "files": sorted(files)}
-                for (directory, prefix), files in sorted(by_dir_prefix.items())
-                if len(files) > 1 and any(f in changed_set for f in files)
+                {"directory": d, "prefix": p, "files": sorted(fs)}
+                for (d, p), fs in sorted(grouped.items())
+                if len(fs) > 1 and any(f in changed_set for f in fs)
             ]
             if collisions:
-                result["status"] = "fail"
-                result["migration_collisions"] = collisions
-
+                return {**result, "status": "fail", "migration_collisions": collisions}
     return result
 
 
