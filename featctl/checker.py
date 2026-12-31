@@ -314,18 +314,32 @@ def build_checker_pack(
 
     incremental: dict[str, Any] | None = None
     inc_diff_rel = ""
-    if isinstance(prior_review, dict) and str(prior_review.get("verdict", "")).lower() == "request_changes":
+    existing_pack = safe_read_json(fdir / "checker-pack.json")
+    same_pack_context = (
+        existing_pack.get("commit_sha") == head_sha
+        and existing_pack.get("inputs") == inputs
+        and existing_pack.get("base_ref") == base_ref
+        and existing_pack.get("base_sha") == base_sha
+        and existing_pack.get("merge_base") == merge_base
+        and existing_pack.get("diff_sha256") == diff_sha256
+    )
+    existing_inc = existing_pack.get("incremental")
+    if same_pack_context and isinstance(existing_inc, dict):
+        # Preserve idempotency when re-running --pack on the same HEAD after recording a review.
+        incremental = existing_inc
+        inc_diff_rel = str(existing_inc.get("incremental_diff_path", ""))
+    elif isinstance(prior_review, dict) and str(prior_review.get("verdict", "")).lower() == "request_changes":
         prev_sha = str(prior_review.get("commit_sha", "")).strip()
         if _is_git_ancestor(root, prev_sha, head_sha):
             inc_text = run_git(
                 root, "diff", "--no-ext-diff", prev_sha, head_sha, "--", ".", ":(exclude).featctl"
             )
             inc_files = sorted(
-                line.strip()
+                line
                 for line in run_git(
-                    root, "diff", "--name-only", prev_sha, head_sha, "--", ".", ":(exclude).featctl"
-                ).splitlines()
-                if line.strip() and not line.strip().startswith(".featctl/")
+                    root, "diff", "-z", "--name-only", prev_sha, head_sha, "--", ".", ":(exclude).featctl"
+                ).split("\x00")
+                if line and not line.startswith(".featctl/")
             )
             inc_path = fdir / "checker-incremental.patch"
             inc_sha = _atomic_write_text(

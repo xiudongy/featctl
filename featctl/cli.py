@@ -72,6 +72,36 @@ def _memory_path(root: Path) -> Path:
     return root / ".featctl" / "memory.md"
 
 
+def _feature_base_path(fdir: Path) -> Path:
+    return fdir / "base-ref"
+
+
+def _save_feature_base(fdir: Path, base_ref: str) -> None:
+    path = _feature_base_path(fdir)
+    if path.is_symlink():
+        raise FeatctlError(f"Refusing to overwrite symlink: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(base_ref.strip() + "\n", encoding="utf-8")
+
+
+def _resolve_feature_base(root: Path, fdir: Path, explicit_base: str, default_base: str) -> str:
+    if explicit_base.strip():
+        return explicit_base.strip()
+    path = _feature_base_path(fdir)
+    if path.is_symlink():
+        raise FeatctlError(f"Refusing symlink: {path}")
+    if path.is_file():
+        stored = path.read_text(encoding="utf-8").strip()
+        if stored and subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", stored],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        ).returncode == 0:
+            return stored
+    return default_base
+
+
 def _read_repo_learnings(root: Path) -> list[str]:
     path = _memory_path(root)
     if not path.exists() or path.is_symlink():
@@ -203,6 +233,8 @@ def cmd_new(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         worktree_created = str(wt_path)
 
     fdir = _feature_dir(target_root, args.feature_id)
+    if base_resolution is not None and base_resolution.get("resolved_base"):
+        _save_feature_base(fdir, str(base_resolution["resolved_base"]))
     outcome_path = fdir / "outcome.md"
     scaffold_outcome(
         outcome_path,
@@ -334,7 +366,7 @@ def cmd_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     fdir = _feature_dir(root, args.feature_id)
     outcome = parse_outcome(fdir / "outcome.md", expected_id=args.feature_id)
 
-    base_ref = args.base or settings.forge.base_branch
+    base_ref = _resolve_feature_base(root, fdir, args.base, settings.forge.base_branch)
     base_sha = run_git(root, "rev-parse", base_ref)
     preview_state = safe_read_json(fdir / "preview.json")
     design = preview_state.get("design", {})
@@ -492,7 +524,7 @@ def cmd_bundle(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     fdir = _feature_dir(root, args.feature_id)
     outcome = parse_outcome(fdir / "outcome.md", expected_id=args.feature_id)
 
-    base_ref = args.base or settings.forge.base_branch
+    base_ref = _resolve_feature_base(root, fdir, args.base, settings.forge.base_branch)
     base_sha = run_git(root, "rev-parse", base_ref)
     preview_state = safe_read_json(fdir / "preview.json")
     design = preview_state.get("design", {})
@@ -620,7 +652,7 @@ def cmd_ship(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         raise FeatctlError(f"Missing {bundle_path}; run `featctl bundle {args.feature_id}` first.")
 
     bundle = safe_read_json(bundle_path)
-    base = args.base or settings.forge.base_branch
+    base = _resolve_feature_base(root, fdir, args.base, settings.forge.base_branch)
     verification = bundle.get("verification", {})
     before = verification.get("snapshot") or {}
     if (

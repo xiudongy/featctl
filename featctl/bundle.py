@@ -100,16 +100,22 @@ def evaluate_ship_gates(
 
     preflight = verification.get("merge_preflight")
     if isinstance(preflight, dict) and preflight.get("status") == "fail":
+        added_preflight_blocker = False
         if preflight.get("conflict_files"):
             blockers.append(
                 f"Merge conflict against {preflight.get('target_ref', 'base')}: "
                 + ", ".join(str(p) for p in preflight["conflict_files"][:5])
             )
+            added_preflight_blocker = True
         if preflight.get("migration_collisions"):
             blockers.append(
                 "Duplicate migration sequence prefix: "
                 + ", ".join(f"{c['directory']}/{c['prefix']}_*" for c in preflight["migration_collisions"][:3])
             )
+            added_preflight_blocker = True
+        if not added_preflight_blocker:
+            detail = str(preflight.get("error", "")).strip() or "unresolved merge failure"
+            blockers.append(f"Merge preflight failed against {preflight.get('target_ref', 'base')}: {detail}")
 
     if verification.get("input_changes"):
         blockers.append("Verification inputs changed or dirty: " + ", ".join(verification["input_changes"]))
@@ -141,10 +147,18 @@ def evaluate_ship_gates(
         elif l2_info.get("scoped"):
             blockers.append("tier_3 requires full (non-scoped) L2 verification before shipping.")
 
-    # Minimal Checker gate: block active request_changes, and enforce approval only when opted in.
+    # Minimal Checker gate: block active request_changes (including stale pack drift on the same HEAD),
+    # and enforce approval only when opted in.
     review = checker_review if isinstance(checker_review, dict) else {}
     verdict = str(review.get("verdict", "")).strip().lower()
-    if verdict == "request_changes":
+    head_sha = str(verification.get("snapshot", {}).get("head", ""))
+    same_head_rejection = (
+        verdict == "stale"
+        and str(review.get("previous_verdict", "")).strip().lower() == "request_changes"
+        and bool(head_sha)
+        and str(review.get("previous_commit_sha", "")) == head_sha
+    )
+    if verdict == "request_changes" or same_head_rejection:
         blockers.append(
             "Independent Checker requested changes; fix findings and re-run `featctl check <id>`."
         )
