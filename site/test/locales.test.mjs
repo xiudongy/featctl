@@ -396,3 +396,23 @@ test("formatAnnouncement chooses locale punctuation, avoids duplicates, and trim
 
   assert.equal(formatAnnouncement(["", "   ", null], "en"), "");
 });
+
+test("formatAnnouncement matches every LANGS entry separator and deduplicates trailing separators", () => {
+  for (const lang of LANGS) {
+    assert.ok(
+      lang.separator === "。" || lang.separator === ".",
+      `${lang.code}: unexpected separator ${JSON.stringify(lang.separator)}`
+    );
+    const joiner = lang.separator === "。" ? "" : " ";
+    assert.equal(
+      formatAnnouncement(["Part A", "Part B"], lang.html),
+      `Part A${lang.separator}${joiner}Part B`,
+      `${lang.code} (${lang.html}): expected separator "${lang.separator}" with joiner "${joiner}"`
+    );
+    assert.equal(
+      formatAnnouncement([`Part A${lang.separator}`, "Part B"], lang.html),
+      `Part A${lang.separator}${joiner}Part B`,
+      `${lang.code} (${lang.html}): must deduplicate trailing separator "${lang.separator}"`
+    );
+  }
+});

@@ -20,6 +20,30 @@ export function gzipSize(input) {
   return gzipSync(buf, { level: 9 }).length;
 }
 
+export function renderHeaders({ preview = false } = {}) {
+  const globalHeaders = [
+    "  X-Content-Type-Options: nosniff",
+    "  Referrer-Policy: strict-origin-when-cross-origin",
+    "  Content-Security-Policy: base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'",
+    "  Permissions-Policy: camera=(), microphone=(), geolocation=()",
+  ];
+  if (preview === true) {
+    globalHeaders.push("  X-Robots-Tag: noindex, nofollow");
+  }
+
+  const blocks = [
+    `/*\n${globalHeaders.join("\n")}`,
+    "/site.css\n  Cache-Control: public, max-age=31536000, immutable",
+    "/app.js\n  Cache-Control: public, max-age=31536000, immutable",
+    "/demo.js\n  Cache-Control: public, max-age=31536000, immutable",
+    "/og/*\n  Cache-Control: public, max-age=86400",
+    "/sitemap.xml\n  Cache-Control: public, max-age=3600",
+    "/robots.txt\n  Cache-Control: public, max-age=3600",
+  ];
+
+  return `${blocks.join("\n\n")}\n`;
+}
+
 export function buildSite({
   outDir = path.join(SITE_DIR, "dist"),
   contentDir = path.join(SITE_DIR, "content"),
@@ -113,6 +137,7 @@ export function buildSite({
 
   fs.writeFileSync(path.join(resolvedOut, "sitemap.xml"), renderSitemap(siteConfig.origin), "utf8");
   fs.writeFileSync(path.join(resolvedOut, "robots.txt"), renderRobots(siteConfig), "utf8");
+  fs.writeFileSync(path.join(resolvedOut, "_headers"), renderHeaders(siteConfig), "utf8");
 
   return { outDir: resolvedOut, assetVersion, siteConfig, budgets };
 }

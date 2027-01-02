@@ -109,5 +109,6 @@ Run `uv tool install --force git+https://github.com/xiudongy/featctl.git`, then 
 
 - Full configuration, gate rules, and architecture: [Technical Design](docs/TECH-DESIGN.md) and [Verification Guide](featctl/skill/references/verification.md).
 - Run tests locally: `python3 -m unittest discover -s tests -v`. See [Contributing](CONTRIBUTING.md) for guidelines.
+- Static website source for 10 locales and the Cloudflare release checklist live in [site/README.md](site/README.md). The public site URL will be linked here after launch.
 
 [MIT License](LICENSE)

@@ -19,7 +19,7 @@ import {
   ogImagePath,
   pageFile,
 } from "../src/langs.js";
-import { SITE_DIR, buildSite } from "../scripts/build.mjs";
+import { SITE_DIR, buildSite, renderHeaders } from "../scripts/build.mjs";
 import { runChecks } from "../scripts/check.mjs";
 import { parsePngDimensions, resolveSiteConfig } from "../scripts/seo.mjs";
 
@@ -306,6 +306,16 @@ test("root 404.html and all 9 locale 404 pages are noindex, clean of canonical/O
     );
 
     const anchors = collectTags(html, "a");
+    assert.equal(
+      anchors.some((a) => a["aria-current"] === "page"),
+      false,
+      `${rel}: 404 page must not emit aria-current="page"`
+    );
+    assert.equal(
+      /\baria-current\s*=\s*"page"/i.test(html),
+      false,
+      `${rel}: 404 page must contain zero aria-current="page" attributes`
+    );
     for (const entry of LANGS) {
       assert.ok(
         anchors.some((a) => a.href === home(entry.code)),
@@ -538,4 +548,98 @@ test("site.css wraps every :hover selector inside @media (hover: hover)", () => 
 
   const brokenAudit = findUnwrappedHoverRules(`${cssSource}\n.leak:hover { color: red; }\n`);
   assert.deepEqual(brokenAudit.unwrapped, [".leak:hover"]);
+});
+
+test("404 pages reject injected aria-current=\"page\" in runChecks", () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "featctl-404-aria-"));
+  try {
+    buildSite({ outDir: workDir, siteEnv: "production" });
+    const target404 = path.join(workDir, "en", "404.html");
+    const cleanHtml = fs.readFileSync(target404, "utf8");
+    const mutated = cleanHtml.replace(
+      'data-lang-link="en" href="/en/"',
+      'data-lang-link="en" href="/en/" aria-current="page"'
+    );
+    assert.notEqual(mutated, cleanHtml);
+    fs.writeFileSync(target404, mutated, "utf8");
+
+    assert.throws(
+      () => runChecks({ distDir: workDir, siteEnv: "production" }),
+      /en\/404\.html: 404 page must not emit aria-current="page"/
+    );
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test("_headers enforces security headers, non-overlapping cache rules, and preview vs production noindex polarity", () => {
+  const prodHeaders = fs.readFileSync(path.join(prodDir, "_headers"), "utf8");
+  const previewHeaders = fs.readFileSync(path.join(previewDir, "_headers"), "utf8");
+
+  assert.equal(prodHeaders, renderHeaders({ preview: false }));
+  assert.equal(previewHeaders, renderHeaders({ preview: true }));
+
+  const globalProdBlock = prodHeaders.split("\n\n")[0];
+  assert.ok(globalProdBlock.startsWith("/*\n"));
+  assert.equal(/Cache-Control:/i.test(globalProdBlock), false, "/* must not emit Cache-Control");
+
+  for (const required of [
+    "X-Content-Type-Options: nosniff",
+    "Referrer-Policy: strict-origin-when-cross-origin",
+    "Content-Security-Policy: base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Permissions-Policy: camera=(), microphone=(), geolocation=()",
+    "/site.css\n  Cache-Control: public, max-age=31536000, immutable",
+    "/app.js\n  Cache-Control: public, max-age=31536000, immutable",
+    "/demo.js\n  Cache-Control: public, max-age=31536000, immutable",
+    "/og/*\n  Cache-Control: public, max-age=86400",
+    "/sitemap.xml\n  Cache-Control: public, max-age=3600",
+    "/robots.txt\n  Cache-Control: public, max-age=3600",
+  ]) {
+    assert.ok(prodHeaders.includes(required), `prod _headers missing: ${required}`);
+    assert.ok(previewHeaders.includes(required), `preview _headers missing: ${required}`);
+  }
+
+  assert.equal(/noindex/i.test(prodHeaders), false, "prod _headers must not contain noindex");
+  assert.ok(
+    previewHeaders.includes("X-Robots-Tag: noindex, nofollow"),
+    "preview _headers must include X-Robots-Tag: noindex, nofollow"
+  );
+
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "featctl-headers-guard-"));
+  try {
+    buildSite({ outDir: workDir, siteEnv: "production" });
+    const headersPath = path.join(workDir, "_headers");
+
+    fs.rmSync(headersPath);
+    assert.throws(
+      () => runChecks({ distDir: workDir, siteEnv: "production" }),
+      /Missing _headers/
+    );
+
+    fs.writeFileSync(
+      headersPath,
+      renderHeaders({ preview: false }).replace(
+        "  X-Content-Type-Options: nosniff",
+        "  X-Content-Type-Options: nosniff\n  X-Robots-Tag: noindex, nofollow"
+      ),
+      "utf8"
+    );
+    assert.throws(
+      () => runChecks({ distDir: workDir, siteEnv: "production" }),
+      /_headers production build must not contain noindex/
+    );
+
+    buildSite({ outDir: workDir, siteEnv: "preview", siteOrigin: PREVIEW_ORIGIN });
+    fs.writeFileSync(
+      headersPath,
+      renderHeaders({ preview: true }).replace("  X-Robots-Tag: noindex, nofollow\n", ""),
+      "utf8"
+    );
+    assert.throws(
+      () => runChecks({ distDir: workDir, siteEnv: "preview", siteOrigin: PREVIEW_ORIGIN }),
+      /_headers preview build must include X-Robots-Tag: noindex, nofollow/
+    );
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
 });
