@@ -12,7 +12,7 @@
     "faq": "FAQ",
     "mobileSetup": "Setup",
     "github": "GitHub",
-    "langAria": "简中 · 切换到简体中文",
+    "langAria": "Choose language",
     "themeLight": "Use light mode",
     "themeDark": "Use dark mode",
     "themeSwitchedLight": "Light mode enabled.",
@@ -175,5 +175,11 @@
     "source": "Source on GitHub ↗",
     "top": "Back to top ↑"
   },
-  "noscriptNotice": "JavaScript is disabled. All setup commands, Skill paths, FAQs and language links remain available without scripts."
+  "noscriptNotice": "JavaScript is disabled. All setup commands, Skill paths, FAQs and language links remain available without scripts.",
+  "notFound": {
+    "title": "Page not found",
+    "lead": "This address does not exist on the featctl site. Return to the home page or choose another language below.",
+    "homeCta": "Back to home",
+    "languagesLabel": "Available languages"
+  }
 }

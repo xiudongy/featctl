@@ -1,0 +1,185 @@
+{
+  "meta": {
+    "title": "featctl · 讓 AI 寫程式碼前，先約定怎麼驗收",
+    "description": "在 AI 動手寫程式碼前先約定可核對的驗收步驟，提交後再由獨立檢查者實測已提交的變更。"
+  },
+  "skip": "跳至主要內容",
+  "nav": {
+    "label": "主導覽列",
+    "preview": "試一試",
+    "how": "運作方式",
+    "setup": "安裝設定",
+    "faq": "常見問題",
+    "mobileSetup": "安裝",
+    "github": "GitHub",
+    "langAria": "選擇語言",
+    "themeLight": "切換淺色模式",
+    "themeDark": "切換深色模式",
+    "themeSwitchedLight": "已切換至淺色模式。",
+    "themeSwitchedDark": "已切換至深色模式。"
+  },
+  "hero": {
+    "titleLine1": "讓 AI 寫程式碼前，",
+    "titleLine2": "先約定怎麼驗收。",
+    "lead": "透過 featctl，你和 AI Agent 會先說好該測什麼、該看到什麼結果。程式碼提交後，再交由獨立檢查者針對開發者容易漏掉的情境進行實測。",
+    "installCta": "安裝 featctl",
+    "docsCta": "閱讀文件"
+  },
+  "preview": {
+    "title": "互動範例 · 本機模擬，不呼叫 AI",
+    "reset": "重設",
+    "listTitle": "週末旅行",
+    "counterSuffix": " 項未完成",
+    "visibleSuffix": " 項顯示",
+    "completedLabel": "已完成",
+    "openLabel": "未完成",
+    "emptyText": "沒有未完成的任務",
+    "filterLabel": "只顯示未完成",
+    "viewsLabel": "比較設計版本",
+    "viewBefore": "改動前",
+    "viewPreview": "設計預覽",
+    "backToDesign": "回到設計",
+    "ruleLabel": "約定規則",
+    "ruleText": "篩選只顯示未完成項目；勾完最後一項時計數歸零；關閉篩選後四項全部恢復顯示。",
+    "noscriptCta": "在自己的專案裡試試",
+    "noscriptNote": "啟用 JavaScript 以體驗 6 步驟互動展示",
+    "tasks": {
+      "tickets": "訂火車票",
+      "map": "下載地圖",
+      "booking": "確認預訂",
+      "bag": "整理行李"
+    },
+    "phases": {
+      "request": {
+        "title": "提出需求",
+        "explain": "為這份清單加上一個「只顯示未完成」開關。",
+        "cta": "要求設計預覽",
+        "note": "試著勾選一項任務"
+      },
+      "design": {
+        "title": "核對設計",
+        "explain": "隱藏已完成項目。勾完最後一項時，計數應為 0。關閉篩選後，四項任務都應恢復顯示。",
+        "explainBefore": "改動前，四項任務會一起顯示。切回設計預覽即可試用篩選開關。",
+        "cta": "核准這份設計",
+        "ctaTryFilter": "試用篩選開關",
+        "note": "確認這三條規則",
+        "noteBefore": "切回設計預覽",
+        "noteTryFilter": "或直接切換開關"
+      },
+      "commitA": {
+        "title": "開發者提交了 A",
+        "explain": "開發者實作了已核准的設計並測試過開關，確實能隱藏已完成項目。但他遺漏了什麼？",
+        "explainCaught": "你抓到了問題。已經沒有未完成任務，計數卻還是 1。請獨立檢查者以原本的四項任務重跑一次測試。",
+        "cta": "執行獨立檢查",
+        "note": "原始四項 · Tier 2",
+        "noteCaught": "已宣告為 Tier 2"
+      },
+      "checkA": {
+        "title": "提交 A 需要修改",
+        "explain": "檢查者在開啟篩選時勾完了最後一項。清單已清空，計數卻停在 1，預期應為 0。草稿發布已被阻擋。",
+        "explainUnfiltered": "四項皆已完成，計數卻仍是 1。檢查者記錄了 request_changes 並要求修正。",
+        "cta": "修正並提交 B",
+        "note": "request_changes"
+      },
+      "commitB": {
+        "title": "提交 B 需要重新檢查",
+        "explain": "開發者修正了計數、補上回歸測試並再次提交。提交 A 的判定不適用於提交 B。",
+        "cta": "重複相同檢查",
+        "note": "同樣的四項任務"
+      },
+      "checkB": {
+        "title": "提交 B 通過此次檢查",
+        "explain": "計數歸零，關閉篩選後四項任務都回來了。接著還需彙整證據並確認是否符合建立草稿的條件。",
+        "explainUnfiltered": "四項任務都在，且計數為 0。這項檢查已通過，接著仍須完成證據與草稿發布條件檢查。",
+        "cta": "再試一次",
+        "note": "尚未建立 PR"
+      }
+    }
+  },
+  "factsBar": {
+    "worksWithLabel": "支援工具",
+    "runsOnLabel": "執行環境",
+    "openSourceLabel": "開源專案",
+    "openSourceValue": "CLI 與 Skill · MIT 授權"
+  },
+  "how": {
+    "title": "怎麼確認真的做好了？",
+    "lead": "能動的開關也可能藏著 Bug。勾完最後一項任務時，計數和清單還對得上嗎？",
+    "cards": {
+      "designer": {
+        "eyebrow": "01 / Designer",
+        "title": "先約定驗收方式",
+        "body": "開啟篩選，只顯示未完成任務。全部勾完，計數歸零。關閉篩選，四項任務全部恢復。",
+        "example": "Agent 會將行為與測試步驟寫入 outcome.md。若互動需要討論定案，可搭配可點擊的原型小樣。"
+      },
+      "builder": {
+        "eyebrow": "02 / Builder",
+        "title": "實作並實際驗證",
+        "body": "取得你的同意後，開發者才會撰寫程式碼、在真實頁面測試篩選功能、執行專案測試、留存截圖並提交。",
+        "example": "若已設定即時預覽，可順帶執行冒煙測試，但事前的設計核准依然優先。"
+      },
+      "checker": {
+        "eyebrow": "03 / Checker",
+        "title": "獨立檢查變更",
+        "body": "檢查者只看提交內容與約定好的測試，不看開發者的說明。他會在開啟篩選的狀態下勾完最後一項，直接核對計數。",
+        "example": "這個範例宣告了 Tier 2。任何修正都必須產生新提交並重新檢查。"
+      }
+    }
+  },
+  "setup": {
+    "title": "在自己的專案裡試試",
+    "lead": "先用本機模式演練，不會開啟遠端 PR。你需要 macOS 或 Linux 環境，並備妥 uv、Python 3.12+、Git 與 Bash。",
+    "copy": "複製",
+    "copied": "已複製",
+    "copyManual": "已選取，請手動複製。",
+    "step1": {
+      "title": "安裝 CLI",
+      "body": "這會從 GitHub 安裝預設分支的 CLI（目前版本 v0.8.0，0 個 Python 執行期相依套件）。",
+      "copyAria": "複製安裝指令"
+    },
+    "step2": {
+      "title": "在 Git 儲存庫根目錄初始化",
+      "runtimeGroupLabel": "選擇你的 Agent",
+      "copyAria": "複製初始化指令",
+      "skillPathLabel": "已安裝的 Skill 路徑：",
+      "preserveNote": "若 .featctl.toml 已存在，featctl init 會保留原有設定，除非加上 --force。演練前請確認 forge.provider 為 local。",
+      "noscriptHeading": "其他執行環境的指令："
+    },
+    "step3": {
+      "title": "把需求交給 Agent",
+      "body": "將專案的測試指令加入 .featctl.toml。檢視並提交初始化檔案、切換至功能分支，再將這段需求傳給 Agent。",
+      "copyAria": "複製範例需求",
+      "prompt": "請用 /featctl TASK-7 為任務清單加上一個「只顯示未完成」開關。這次練習請使用 Tier 2。先給我看預覽與測試計畫，等我核准再開始寫程式碼。"
+    }
+  },
+  "faq": {
+    "title": "常見問題",
+    "lead": "這個互動展示只會修改頁面上的範例清單，絕不會讀取你的儲存庫、執行指令或建立 PR。",
+    "items": {
+      "mock": {
+        "q": "每個需求都會產出可點擊的原型嗎？",
+        "a1": "不一定。後端需求可以直接用文字搭配輸入與輸出範例說明。當介面決策需要對齊時，Agent 可以建立 design-mock.html 檔案；等你明確同意後，Agent 再用 featctl preview TASK-7 --stage design --approve 記錄該修訂版本。"
+      },
+      "checker": {
+        "q": "什麼時候需要獨立檢查？",
+        "a1": "在 v0.8.0 中，[checker].enforce 預設為 false。即便如此，只要當前提交仍有未解決的 request_changes 判定（包含同一 HEAD 上檢查包過期偏移），無論任何風險等級都會阻擋 featctl ship。未設定 enforce = true 時，Tier 2/3 變更或修改 protected_invariant_paths 卻缺少有效核准，只會發出警告而非硬性阻擋；若在 .featctl.toml 的 [checker] 區塊中設為 enforce = true，則每次建立草稿前都必須取得當前 HEAD 通過的獨立核准。",
+        "a2": "執行檢查者有兩種方式：透過 [checker].command 在指向 HEAD 的暫時性唯讀分離工作樹中執行，或執行 featctl check TASK-7 --pack 並將檢查包交給全新的獨立工作階段，再以 --result-file 寫入判定結果。"
+      },
+      "merge": {
+        "q": "檢查通過就會自動合併程式碼嗎？",
+        "a1": "不會。請先在乾淨的提交上執行 featctl bundle TASK-7 --explain，檢視 ready_to_ship 與 blockers，再以 featctl ship TASK-7 --dry-run 在本機驗證。遠端發布需要權限、origin、已驗證登入的 gh 或 glab CLI，以及已推送的驗證分支。由於鎖定了 forge.auto_merge = \"off\"，featctl 只會建立草稿 PR，絕不會自動合併。"
+      }
+    }
+  },
+  "footer": {
+    "source": "GitHub 原始碼 ↗",
+    "top": "回到頂部 ↑"
+  },
+  "noscriptNotice": "目前未啟用 JavaScript。所有安裝指令、Skill 路徑、常見問題與語言切換連結皆可正常使用。",
+  "notFound": {
+    "title": "找不到頁面",
+    "lead": "featctl 網站上沒有這個網址。請返回首頁，或在下方選擇其他語言。",
+    "homeCta": "返回首頁",
+    "languagesLabel": "支援語言"
+  }
+}

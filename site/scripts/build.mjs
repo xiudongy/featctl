@@ -5,55 +5,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 
 import { BUDGET_GZIP_BYTES } from "../src/facts.js";
-import { LANGS } from "../src/langs.js";
-import { renderPage } from "../src/template.js";
+import { LANGS, SOURCE_LOCALE, home, notFoundFile, pageFile } from "../src/langs.js";
+import { renderNotFoundPage, renderPage } from "../src/template.js";
+import { validateLocaleParity } from "./l10n.mjs";
+import { renderRobots, renderSitemap, resolveSiteConfig } from "./seo.mjs";
+
+export { validateLocaleParity as validateContentParity } from "./l10n.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const SITE_DIR = path.resolve(SCRIPT_DIR, "..");
-
-function isPlainObject(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function validateContentParity(en, zh, prefix = "") {
-  if (!isPlainObject(en) || !isPlainObject(zh)) {
-    throw new Error(`Content at "${prefix || "<root>"}" must be plain objects in both locales.`);
-  }
-
-  const enKeys = Object.keys(en).sort();
-  const zhKeys = Object.keys(zh).sort();
-  const missingInZh = enKeys.filter((k) => !Object.hasOwn(zh, k));
-  const missingInEn = zhKeys.filter((k) => !Object.hasOwn(en, k));
-
-  if (missingInZh.length > 0 || missingInEn.length > 0) {
-    const scope = prefix || "<root>";
-    const parts = [];
-    if (missingInZh.length > 0) parts.push(`missing in zh: ${missingInZh.join(", ")}`);
-    if (missingInEn.length > 0) parts.push(`missing in en: ${missingInEn.join(", ")}`);
-    throw new Error(`Content key mismatch at "${scope}": ${parts.join("; ")}`);
-  }
-
-  for (const key of enKeys) {
-    const fullKey = prefix ? `${prefix}.${key}` : key;
-    const enVal = en[key];
-    const zhVal = zh[key];
-
-    if (isPlainObject(enVal) || isPlainObject(zhVal)) {
-      if (!isPlainObject(enVal) || !isPlainObject(zhVal)) {
-        throw new Error(`Content type mismatch at "${fullKey}": expected object in both locales.`);
-      }
-      validateContentParity(enVal, zhVal, fullKey);
-      continue;
-    }
-
-    if (typeof enVal !== "string" || enVal.trim().length === 0) {
-      throw new Error(`Content leaf "${fullKey}" in en.json must be a non-empty string.`);
-    }
-    if (typeof zhVal !== "string" || zhVal.trim().length === 0) {
-      throw new Error(`Content leaf "${fullKey}" in zh.json must be a non-empty string.`);
-    }
-  }
-}
 
 export function gzipSize(input) {
   const buf = typeof input === "string" ? Buffer.from(input, "utf8") : input;
@@ -63,12 +23,24 @@ export function gzipSize(input) {
 export function buildSite({
   outDir = path.join(SITE_DIR, "dist"),
   contentDir = path.join(SITE_DIR, "content"),
+  publicDir = path.join(SITE_DIR, "public"),
+  siteOrigin,
+  siteEnv,
+  preview,
 } = {}) {
-  const enCopy = JSON.parse(fs.readFileSync(path.join(contentDir, "en.json"), "utf8"));
-  const zhCopy = JSON.parse(fs.readFileSync(path.join(contentDir, "zh.json"), "utf8"));
-  validateContentParity(enCopy, zhCopy);
+  const siteConfig = resolveSiteConfig({ siteOrigin, siteEnv, preview });
+  const enCopy = JSON.parse(fs.readFileSync(path.join(contentDir, `${SOURCE_LOCALE}.json`), "utf8"));
+  const copies = {};
 
-  const copies = { en: enCopy, zh: zhCopy };
+  for (const lang of LANGS) {
+    const copy =
+      lang.code === SOURCE_LOCALE
+        ? enCopy
+        : JSON.parse(fs.readFileSync(path.join(contentDir, `${lang.code}.json`), "utf8"));
+    validateLocaleParity(enCopy, copy, "", lang.code);
+    copies[lang.code] = copy;
+  }
+
   const cssSource = fs.readFileSync(path.join(SITE_DIR, "src", "site.css"), "utf8");
   const demoSource = fs.readFileSync(path.join(SITE_DIR, "src", "demo.js"), "utf8");
   const appSource = fs.readFileSync(path.join(SITE_DIR, "src", "app.js"), "utf8");
@@ -92,10 +64,21 @@ export function buildSite({
     throw new Error(`Refusing to clean filesystem root: ${resolvedOut}`);
   }
   fs.rmSync(resolvedOut, { recursive: true, force: true });
-  fs.mkdirSync(path.join(resolvedOut, "en"), { recursive: true });
+  fs.mkdirSync(resolvedOut, { recursive: true });
   fs.writeFileSync(path.join(resolvedOut, "site.css"), cssSource, "utf8");
   fs.writeFileSync(path.join(resolvedOut, "demo.js"), demoSource, "utf8");
   fs.writeFileSync(path.join(resolvedOut, "app.js"), builtAppSource, "utf8");
+
+  const sourceOgDir = path.join(publicDir, "og");
+  if (fs.existsSync(sourceOgDir)) {
+    const targetOgDir = path.join(resolvedOut, "og");
+    fs.mkdirSync(targetOgDir, { recursive: true });
+    for (const entry of fs.readdirSync(sourceOgDir)) {
+      if (entry.endsWith(".png")) {
+        fs.copyFileSync(path.join(sourceOgDir, entry), path.join(targetOgDir, entry));
+      }
+    }
+  }
 
   const cssBytes = gzipSize(cssSource);
   const demoBytes = gzipSize(demoSource);
@@ -104,16 +87,20 @@ export function buildSite({
   const budgets = {};
 
   for (const lang of LANGS) {
-    const html = renderPage(copies[lang.code], lang, assetVersion);
-    const outPath = lang.code === "zh"
-      ? path.join(outDir, "index.html")
-      : path.join(outDir, lang.code, "index.html");
+    const html = renderPage(copies[lang.code], lang, assetVersion, siteConfig);
+    const outPath = path.join(resolvedOut, pageFile(lang.code));
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, html, "utf8");
+
+    const notFoundHtml = renderNotFoundPage(copies[lang.code], lang, assetVersion, siteConfig);
+    const notFoundPath = path.join(resolvedOut, notFoundFile(lang.code));
+    fs.mkdirSync(path.dirname(notFoundPath), { recursive: true });
+    fs.writeFileSync(notFoundPath, notFoundHtml, "utf8");
 
     const htmlBytes = gzipSize(html);
     const totalBytes = htmlBytes + cssBytes + jsBytes;
     budgets[lang.code] = {
-      route: lang.code === "zh" ? "/" : `/${lang.code}/`,
+      route: home(lang.code),
       htmlBytes,
       cssBytes,
       appBytes,
@@ -124,7 +111,10 @@ export function buildSite({
     };
   }
 
-  return { outDir, assetVersion, budgets };
+  fs.writeFileSync(path.join(resolvedOut, "sitemap.xml"), renderSitemap(siteConfig.origin), "utf8");
+  fs.writeFileSync(path.join(resolvedOut, "robots.txt"), renderRobots(siteConfig), "utf8");
+
+  return { outDir: resolvedOut, assetVersion, siteConfig, budgets };
 }
 
 function isMainModule() {
@@ -133,7 +123,9 @@ function isMainModule() {
 
 if (isMainModule()) {
   const result = buildSite();
-  console.log(`Built featctl site to ${result.outDir} (asset v=${result.assetVersion})`);
+  console.log(
+    `Built featctl site to ${result.outDir} (asset v=${result.assetVersion}, env=${result.siteConfig.siteEnv}, origin=${result.siteConfig.origin})`
+  );
   for (const lang of LANGS) {
     const b = result.budgets[lang.code];
     console.log(

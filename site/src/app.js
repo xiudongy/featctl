@@ -154,14 +154,25 @@ function pickNote(phaseCopy, variant) {
   return phaseCopy.note;
 }
 
-function formatAnnouncement(parts) {
-  return parts
-    .filter(Boolean)
-    .map((part, idx, arr) => {
-      if (idx === arr.length - 1) return part;
-      return /[.!?。！？]$/.test(part) ? part : `${part}.`;
+export function formatAnnouncement(parts, docLang = "en") {
+  const isCjk = /^(zh|ja)\b/i.test(String(docLang || ""));
+  const separator = isCjk ? "。" : ".";
+  const joiner = isCjk ? "" : " ";
+  const cleaned = parts
+    .filter((part) => typeof part === "string" || typeof part === "number")
+    .map((part) => String(part).trim())
+    .filter(Boolean);
+
+  return cleaned
+    .map((part, idx) => {
+      if (idx === cleaned.length - 1) return part;
+      return /[.!?。！？…]["'”’»」』）)\]]*$/.test(part) ? part : `${part}${separator}`;
     })
-    .join(" ");
+    .join(joiner);
+}
+
+function collectLangLinks(doc) {
+  return [...doc.querySelectorAll("a[data-lang-link]")];
 }
 
 function mountDemo(doc, win, announce) {
@@ -355,7 +366,8 @@ function mountDemo(doc, win, announce) {
         parts.push(noteText);
       }
       parts.push(counterText, visibleText);
-      announce(formatAnnouncement(parts));
+      const docLang = doc.documentElement?.getAttribute?.("lang") || doc.documentElement?.lang || "en";
+      announce(formatAnnouncement(parts, docLang));
     }
   };
 
@@ -415,27 +427,43 @@ function mountDemo(doc, win, announce) {
     focusTarget?.focus({ preventScroll: true });
   });
 
-  const langLink = doc.getElementById("lang");
-  if (langLink) {
-    const baseHref = langLink.getAttribute("href") || "/";
+  const langLinks = collectLangLinks(doc).map((link) => ({
+    link,
+    baseHref: link.getAttribute("href") || "/",
+  }));
+
+  if (langLinks.length > 0) {
     win.addEventListener?.("pageshow", () => {
-      langLink.setAttribute("href", baseHref);
-    });
-    langLink.addEventListener("click", (event) => {
-      if (
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey ||
-        (typeof event.button === "number" && event.button !== 0)
-      ) {
-        langLink.setAttribute("href", baseHref);
-        return;
+      for (const entry of langLinks) {
+        entry.link.setAttribute("href", entry.baseHref);
       }
-      const serialized = serializeState(state);
-      const saved = writeStorage(win, "sessionStorage", DEMO_HANDOFF_KEY, serialized);
-      langLink.setAttribute("href", saved ? baseHref : appendDemoParam(baseHref, serialized));
     });
+
+    for (const { link, baseHref } of langLinks) {
+      link.addEventListener("click", (event) => {
+        if (link.getAttribute("aria-current") === "page") {
+          event.preventDefault?.();
+          const langMenu = doc.getElementById("langMenu");
+          if (langMenu && langMenu.open) {
+            langMenu.open = false;
+          }
+          return;
+        }
+        if (
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey ||
+          (typeof event.button === "number" && event.button !== 0)
+        ) {
+          link.setAttribute("href", baseHref);
+          return;
+        }
+        const serialized = serializeState(state);
+        const saved = writeStorage(win, "sessionStorage", DEMO_HANDOFF_KEY, serialized);
+        link.setAttribute("href", saved ? baseHref : appendDemoParam(baseHref, serialized));
+      });
+    }
   }
 }
 
@@ -445,6 +473,22 @@ export function initApp(doc = document, win = window) {
   const announce = (text) => {
     if (live) live.textContent = text;
   };
+
+  const langMenu = doc.getElementById("langMenu");
+  if (langMenu) {
+    const langSummary = langMenu.querySelector("summary");
+    doc.addEventListener?.("keydown", (event) => {
+      if (event.key === "Escape" && langMenu.open) {
+        langMenu.open = false;
+        langSummary?.focus?.({ preventScroll: true });
+      }
+    });
+    doc.addEventListener?.("click", (event) => {
+      if (langMenu.open && !langMenu.contains?.(event.target)) {
+        langMenu.open = false;
+      }
+    });
+  }
 
   const themeBtn = doc.getElementById("theme");
   const syncTheme = (shouldAnnounce = false) => {

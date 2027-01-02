@@ -1,0 +1,185 @@
+{
+  "meta": {
+    "title": "featctl · Bevor die KI baut, erst den Test klären",
+    "description": "Vereinbare beobachtbare Akzeptanzschritte, bevor dein KI-Agent Code schreibt, und lass einen unabhängigen Prüfer den committeten Diff testen."
+  },
+  "skip": "Zum Hauptinhalt springen",
+  "nav": {
+    "label": "Hauptnavigation",
+    "preview": "Ausprobieren",
+    "how": "Ablauf",
+    "setup": "Einrichten",
+    "faq": "FAQ",
+    "mobileSetup": "Start",
+    "github": "GitHub",
+    "langAria": "Sprache wählen",
+    "themeLight": "Hellen Modus nutzen",
+    "themeDark": "Dunklen Modus nutzen",
+    "themeSwitchedLight": "Heller Modus aktiviert.",
+    "themeSwitchedDark": "Dunkler Modus aktiviert."
+  },
+  "hero": {
+    "titleLine1": "Bevor die KI baut,",
+    "titleLine2": "erst den Test klären.",
+    "lead": "Mit featctl legst du mit deinem KI-Agenten fest, was getestet wird und welches Ergebnis zählt. Ein unabhängiger Prüfer testet danach den Commit auf übersehene Fälle.",
+    "installCta": "featctl installieren",
+    "docsCta": "Doku lesen"
+  },
+  "preview": {
+    "title": "Interaktives Beispiel · Keine KI aktiv",
+    "reset": "Neustart",
+    "listTitle": "Wochenendtrip",
+    "counterSuffix": " offen",
+    "visibleSuffix": " sichtbar",
+    "completedLabel": "Erledigt",
+    "openLabel": "Offen",
+    "emptyText": "Keine offenen Aufgaben",
+    "filterLabel": "Nur offene zeigen",
+    "viewsLabel": "Entwürfe vergleichen",
+    "viewBefore": "Vorher",
+    "viewPreview": "Entwurf",
+    "backToDesign": "Zum Entwurf",
+    "ruleLabel": "Vereinbarte Regel",
+    "ruleText": "Der Filter zeigt offene Aufgaben; beim Abhaken der letzten fällt der Zähler auf 0; ohne Filter erscheinen alle vier.",
+    "noscriptCta": "Im eigenen Projekt testen",
+    "noscriptNote": "JavaScript aktivieren für die 6-Schritte-Demo",
+    "tasks": {
+      "tickets": "Zugtickets buchen",
+      "map": "Karte herunterladen",
+      "booking": "Buchung bestätigen",
+      "bag": "Tasche packen"
+    },
+    "phases": {
+      "request": {
+        "title": "Die Anfrage",
+        "explain": "Füge dieser Liste einen Schalter „Nur offene zeigen“ hinzu.",
+        "cta": "Vorschau anfordern",
+        "note": "Hake eine Aufgabe ab"
+      },
+      "design": {
+        "title": "Entwurf prüfen",
+        "explain": "Erledigte Aufgaben ausblenden. Nach der letzten Aufgabe steht der Zähler auf 0. Ohne Filter kehren alle vier zurück.",
+        "explainBefore": "Vor der Änderung stehen alle vier Aufgaben zusammen. Wechsle zurück zum Entwurf, um den Filter zu testen.",
+        "cta": "Entwurf freigeben",
+        "ctaTryFilter": "Filter testen",
+        "note": "Alle drei Regeln prüfen",
+        "noteBefore": "Zurück zum Entwurf",
+        "noteTryFilter": "Oder Schalter nutzen"
+      },
+      "commitA": {
+        "title": "Der Builder hat A committet",
+        "explain": "Der Builder hat den freigegebenen Entwurf umgesetzt und den Schalter getestet. Erledigte verschwinden. Was wurde übersehen?",
+        "explainCaught": "Gut entdeckt. Keine Aufgabe ist mehr offen, doch der Zähler zeigt 1. Lass den Prüfer die ursprünglichen vier Aufgaben erneut testen.",
+        "cta": "Unabhängig prüfen",
+        "note": "Ursprungsliste · Tier 2",
+        "noteCaught": "Als Tier 2 deklariert"
+      },
+      "checkA": {
+        "title": "Commit A braucht Korrektur",
+        "explain": "Der Prüfer hat die letzte Aufgabe bei aktivem Filter abgehakt. Die Liste ist leer, doch der Zähler zeigt 1 statt 0. Der Entwurf wird blockiert.",
+        "explainUnfiltered": "Alle vier sind erledigt, doch der Zähler zeigt 1. Der Prüfer hat request_changes vermerkt und eine Korrektur verlangt.",
+        "cta": "Korrigieren & Commit B",
+        "note": "request_changes"
+      },
+      "commitB": {
+        "title": "Commit B neu prüfen",
+        "explain": "Der Builder hat den Zähler korrigiert, einen Regressionstest ergänzt und neu committet. Das Urteil zu A gilt nicht für B.",
+        "cta": "Prüfung wiederholen",
+        "note": "Gleiche vier Aufgaben"
+      },
+      "checkB": {
+        "title": "Commit B hat bestanden",
+        "explain": "Der Zähler erreicht 0. Ohne Filter kehren alle vier Aufgaben zurück. Danach folgen Nachweise und die Prüfung für den Draft PR.",
+        "explainUnfiltered": "Alle vier Aufgaben sind da und der Zähler steht auf 0. Diese Prüfung ist bestanden. Nachweise und Draft-Prüfung folgen noch.",
+        "cta": "Nochmal testen",
+        "note": "Kein PR erstellt"
+      }
+    }
+  },
+  "factsBar": {
+    "worksWithLabel": "Funktioniert mit",
+    "runsOnLabel": "Läuft auf",
+    "openSourceLabel": "Quelloffen",
+    "openSourceValue": "CLI und Skill · Lizenz: MIT"
+  },
+  "how": {
+    "title": "Woher weißt du, dass es klappt?",
+    "lead": "Ein funktionierender Schalter kann einen Bug verdecken. Stimmt der Zähler nach der letzten Aufgabe noch mit der Liste überein?",
+    "cards": {
+      "designer": {
+        "eyebrow": "01 / Designer",
+        "title": "Test gemeinsam festlegen",
+        "body": "Filter einschalten: nur offene Aufgaben erscheinen. Alle abhaken: der Zähler erreicht 0. Filter ausschalten: alle vier kehren zurück.",
+        "example": "Der Agent hält Verhalten und Test in outcome.md fest. Ein klickbarer Entwurf hilft, wenn eine Interaktion abgestimmt werden muss."
+      },
+      "builder": {
+        "eyebrow": "02 / Builder",
+        "title": "Umsetzung direkt testen",
+        "body": "Nach deiner Freigabe setzt der Builder die Änderung um, testet den Filter auf der echten Seite, führt Projekttests aus, sichert Screenshots und committet.",
+        "example": "Eine konfigurierte Live-Vorschau kann einen Smoke-Test ausführen. Die Entwurfsfreigabe kommt trotzdem zuerst."
+      },
+      "checker": {
+        "eyebrow": "03 / Checker",
+        "title": "Unabhängig prüfen",
+        "body": "Der Prüfer sieht nur den Commit und den vereinbarten Test, ohne die Begründung des Builders. Er hakt die letzte Aufgabe mit aktivem Filter ab und liest den Zähler.",
+        "example": "Dieses Beispiel deklariert Tier 2. Jede Korrektur braucht einen neuen Commit und eine neue Prüfung."
+      }
+    }
+  },
+  "setup": {
+    "title": "Im eigenen Projekt testen",
+    "lead": "Nutze den lokalen Modus zum Üben ohne entfernten PR. Du brauchst uv, Python 3.12+, Git und Bash unter macOS oder Linux.",
+    "copy": "Kopieren",
+    "copied": "Kopiert",
+    "copyManual": "Markiert. Manuell kopieren.",
+    "step1": {
+      "title": "CLI installieren",
+      "body": "Installiert das CLI vom Standardbranch auf GitHub (aktuelles Release v0.8.0, 0 Abhängigkeiten zur Laufzeit in Python).",
+      "copyAria": "Installationsbefehl kopieren"
+    },
+    "step2": {
+      "title": "Im Root deines Repos (Git) initialisieren",
+      "runtimeGroupLabel": "Agent wählen",
+      "copyAria": "Init-Befehl kopieren",
+      "skillPathLabel": "Installierter Skill-Pfad:",
+      "preserveNote": "Existiert .featctl.toml bereits, behält featctl init sie bei, außer du übergibst --force. Prüfe vor dem Testlauf, dass forge.provider auf local steht.",
+      "noscriptHeading": "Befehle für weitere Runtimes:"
+    },
+    "step3": {
+      "title": "Anfrage an den Agenten senden",
+      "body": "Trage die Testbefehle deines Projekts in .featctl.toml ein. Prüfe und committe die Setup-Dateien, wechsle auf einen Feature-Branch und sende diese Anfrage an deinen Agenten.",
+      "copyAria": "Beispielanfrage kopieren",
+      "prompt": "Nutze /featctl TASK-7, um der Aufgabenliste einen Schalter „Nur offene zeigen“ hinzuzufügen. Verwende für diese Übung Tier 2. Zeige mir zuerst Vorschau und Testplan und warte vor dem Programmieren auf meine Freigabe."
+    }
+  },
+  "faq": {
+    "title": "Häufige Fragen",
+    "lead": "Die Demo ändert nur die Beispielliste auf dieser Seite. Sie liest nie dein Repository, führt keine Befehle aus und öffnet keine Pull Requests.",
+    "items": {
+      "mock": {
+        "q": "Gibt es für jede Anfrage einen klickbaren Entwurf?",
+        "a1": "Nein. Backend-Arbeiten kommen mit Text samt Beispiel-Ein- und Ausgaben aus. Wenn UI-Entscheidungen abgestimmt werden müssen, kann der Agent eine Datei design-mock.html anlegen. Nach deiner ausdrücklichen Zustimmung hält der Agent diese Revision mit featctl preview TASK-7 --stage design --approve fest."
+      },
+      "checker": {
+        "q": "Wann ist eine unabhängige Prüfung Pflicht?",
+        "a1": "In v0.8.0 steht [checker].enforce standardmäßig auf false. Trotzdem blockiert jedes ungelöste Urteil request_changes am aktuellen Commit (einschließlich veraltetem Pack-Drift auf demselben HEAD) immer featctl ship in jeder Risikostufe. Ohne enforce = true erzeugen Arbeiten in Tier 2/3 oder Änderungen an protected_invariant_paths ohne aktive Freigabe nur Warnungen statt einer harten Blockade; setze enforce = true unter [checker] in .featctl.toml, um vor jedem Entwurf eine bestandene unabhängige Freigabe für HEAD zu verlangen.",
+        "a2": "Du kannst den Prüfer entweder über [checker].command in einem temporären, schreibgeschützten detached Worktree auf HEAD ausführen oder featctl check TASK-7 --pack starten und das Paket einer neuen unabhängigen Sitzung geben, die ihr Urteil mit --result-file speichert."
+      },
+      "merge": {
+        "q": "Wird mein Code bei bestandener Prüfung gemergt?",
+        "a1": "Nein. Führe auf einem sauberen Commit featctl bundle TASK-7 --explain aus, um ready_to_ship und blockers zu prüfen, und verifiziere lokal mit featctl ship TASK-7 --dry-run. Für die Veröffentlichung auf dem Remote sind Berechtigungen, origin, eine authentifizierte CLI für gh oder glab sowie ein gepushter geprüfter Branch nötig. Mit forge.auto_merge = \"off\" öffnet featctl nur Draft PRs und mergt niemals automatisch."
+      }
+    }
+  },
+  "footer": {
+    "source": "Quellcode auf GitHub ↗",
+    "top": "Nach oben ↑"
+  },
+  "noscriptNotice": "JavaScript ist deaktiviert. Alle Installationsbefehle, Skill-Pfade, häufigen Fragen und Sprachlinks bleiben ohne Skripte nutzbar.",
+  "notFound": {
+    "title": "Seite nicht gefunden",
+    "lead": "Diese Adresse existiert auf der Website von featctl nicht. Kehre zur Startseite zurück oder wähle unten eine andere Sprache.",
+    "homeCta": "Zur Startseite",
+    "languagesLabel": "Verfügbare Sprachen"
+  }
+}

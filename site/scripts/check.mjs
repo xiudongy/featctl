@@ -15,39 +15,26 @@ import {
   VERSION,
   initCommand,
 } from "../src/facts.js";
-import { LANGS, home } from "../src/langs.js";
-import { SITE_DIR, gzipSize, validateContentParity } from "./build.mjs";
+import {
+  LANGS,
+  X_DEFAULT_LOCALE,
+  home,
+  notFoundFile,
+  ogImagePath,
+  pageFile,
+} from "../src/langs.js";
+import { SITE_DIR, gzipSize } from "./build.mjs";
+import { auditAllLocales } from "./l10n.mjs";
+import {
+  OG_IMAGE_HEIGHT,
+  OG_IMAGE_WIDTH,
+  parsePngDimensions,
+  renderRobots,
+  resolveSiteConfig,
+} from "./seo.mjs";
 
-const REQUIRED_CLI_TOKENS = Object.freeze([
-  "featctl init",
-  "--force",
-  "forge.provider",
-  "/featctl TASK-7",
-  "featctl preview TASK-7 --stage design --approve",
-  "[checker].enforce",
-  "request_changes",
-  "featctl ship",
-  "protected_invariant_paths",
-  "[checker].command",
-  "featctl check TASK-7 --pack",
-  "--result-file",
-  "featctl bundle TASK-7 --explain",
-  "ready_to_ship",
-  "blockers",
-  "featctl ship TASK-7 --dry-run",
-  "forge.auto_merge",
-]);
-
-function collectLeaves(obj, out = []) {
-  for (const value of Object.values(obj)) {
-    if (typeof value === "string") {
-      out.push(value);
-    } else if (value && typeof value === "object") {
-      collectLeaves(value, out);
-    }
-  }
-  return out;
-}
+const ALLOWED_ASSET_NS_URLS = new Set(["http://www.w3.org/2000/svg"]);
+const VERSION_RE = /(?<![\w.])v?(\d+\.\d+\.\d+)(?![\d.])/g;
 
 function checkRepoSync(repoRoot, errors) {
   const pyprojectPath = path.join(repoRoot, "pyproject.toml");
@@ -72,7 +59,9 @@ function checkRepoSync(repoRoot, errors) {
 
   const reqPython = pyproject.match(/^requires-python\s*=\s*">=([^"]+)"/m)?.[1];
   if (`${reqPython}+` !== REQUIREMENTS.python) {
-    errors.push(`pyproject.toml requires-python (${reqPython}) != facts.REQUIREMENTS.python (${REQUIREMENTS.python})`);
+    errors.push(
+      `pyproject.toml requires-python (${reqPython}) != facts.REQUIREMENTS.python (${REQUIREMENTS.python})`
+    );
   }
 
   if (REQUIREMENTS.runtimeDeps === 0 && !/^dependencies\s*=\s*\[\s*\]/m.test(pyproject)) {
@@ -127,7 +116,9 @@ function checkRepoSync(repoRoot, errors) {
     ? [...validForgesMatch[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]).sort()
     : [];
   if (JSON.stringify(configForges) !== JSON.stringify([...FORGES].sort())) {
-    errors.push(`config.VALID_FORGES (${configForges.join(",")}) != facts.FORGES (${[...FORGES].sort().join(",")})`);
+    errors.push(
+      `config.VALID_FORGES (${configForges.join(",")}) != facts.FORGES (${[...FORGES].sort().join(",")})`
+    );
   }
 
   if (!new RegExp(`auto_merge:\\s*str\\s*=\\s*"${REQUIREMENTS.autoMerge}"`).test(configPy)) {
@@ -153,51 +144,33 @@ function checkRepoSync(repoRoot, errors) {
   }
 }
 
-function checkContent(contentDir, errors) {
-  const enCopy = JSON.parse(fs.readFileSync(path.join(contentDir, "en.json"), "utf8"));
-  const zhCopy = JSON.parse(fs.readFileSync(path.join(contentDir, "zh.json"), "utf8"));
-
-  try {
-    validateContentParity(enCopy, zhCopy);
-  } catch (err) {
-    errors.push(err.message);
+function parseAttributes(attrText) {
+  const attrs = {};
+  for (const m of attrText.matchAll(/\b([a-zA-Z0-9:-]+)="([^"]*)"/g)) {
+    attrs[m[1].toLowerCase()] = m[2];
   }
-
-  for (const [locale, copy] of Object.entries({ en: enCopy, zh: zhCopy })) {
-    const leaves = collectLeaves(copy);
-    const joined = leaves.join("\n");
-    for (const m of joined.matchAll(/\bv?(\d+\.\d+\.\d+)\b/g)) {
-      if (m[1] !== VERSION) {
-        errors.push(`${locale}.json contains mismatched version "${m[0]}" (expected ${VERSION})`);
-      }
-    }
-    if (!joined.includes(`v${VERSION}`)) {
-      errors.push(`${locale}.json must mention current version v${VERSION}`);
-    }
-    if (joined.includes("\u2014")) {
-      errors.push(`${locale}.json contains an em dash`);
-    }
-    for (const token of REQUIRED_CLI_TOKENS) {
-      if (!joined.includes(token)) {
-        errors.push(`${locale}.json is missing untranslated CLI/config token: ${token}`);
-      }
-    }
-  }
+  return attrs;
 }
 
-function checkBuiltHtml(html, lang, fileLabel, errors) {
+function collectTags(html, tagName) {
+  const results = [];
+  const re = new RegExp(`<${tagName}\\b([^>]*)>`, "gi");
+  for (const m of html.matchAll(re)) {
+    results.push(parseAttributes(m[1]));
+  }
+  return results;
+}
+
+function checkCommonHtmlIntegrity(html, lang, fileLabel, siteConfig, isNotFound, errors) {
   const langAttr = html.match(/<html\b[^>]*\blang="([^"]+)"/i)?.[1];
   if (langAttr !== lang.html) {
     errors.push(`${fileLabel}: <html lang="${langAttr}"> != "${lang.html}"`);
   }
 
-  for (const m of html.matchAll(/\bv(\d+\.\d+\.\d+)\b/g)) {
+  for (const m of html.matchAll(VERSION_RE)) {
     if (m[1] !== VERSION) {
-      errors.push(`${fileLabel}: contains mismatched version "${m[0]}" (expected v${VERSION})`);
+      errors.push(`${fileLabel}: contains mismatched version "${m[0]}" (expected ${VERSION})`);
     }
-  }
-  if (/(?<![v\d.])0\.6\.0\b/.test(html)) {
-    errors.push(`${fileLabel}: contains outdated 0.6.0 reference`);
   }
 
   const ids = new Set();
@@ -227,12 +200,29 @@ function checkBuiltHtml(html, lang, fileLabel, errors) {
 
   for (const m of html.matchAll(/<([a-zA-Z0-9-]+)\b([^>]*)>/g)) {
     const tag = m[1].toLowerCase();
-    const attrs = m[2];
-    for (const attr of attrs.matchAll(/\b([a-zA-Z0-9:-]+)="([^"]*https?:\/\/[^"]*)"/gi)) {
+    const rawAttrs = m[2];
+    const attrs = parseAttributes(rawAttrs);
+    for (const attr of rawAttrs.matchAll(/\b([a-zA-Z0-9:-]+)="([^"]*https?:\/\/[^"]*)"/gi)) {
       const attrName = attr[1].toLowerCase();
       const url = attr[2];
-      const allowedAnchor = tag === "a" && attrName === "href" && (url === REPO_URL || url.startsWith(`${REPO_URL}/`));
-      if (!allowedAnchor) {
+      const allowedAnchor =
+        tag === "a" && attrName === "href" && (url === REPO_URL || url.startsWith(`${REPO_URL}/`));
+      const allowedHeadLink =
+        !isNotFound &&
+        tag === "link" &&
+        attrName === "href" &&
+        (attrs.rel === "canonical" || attrs.rel === "alternate") &&
+        url.startsWith(`${siteConfig.origin}/`);
+      const allowedHeadMeta =
+        !isNotFound &&
+        tag === "meta" &&
+        attrName === "content" &&
+        (attrs.property === "og:url" ||
+          attrs.property === "og:image" ||
+          attrs.name === "twitter:image") &&
+        url.startsWith(`${siteConfig.origin}/`);
+
+      if (!allowedAnchor && !allowedHeadLink && !allowedHeadMeta) {
         errors.push(`${fileLabel}: disallowed external URL on <${tag} ${attrName}="${url}">`);
       }
     }
@@ -240,10 +230,18 @@ function checkBuiltHtml(html, lang, fileLabel, errors) {
 
   for (const m of html.matchAll(/https?:\/\/[^\s"'<>)]+/gi)) {
     const url = m[0];
-    if (url !== REPO_URL && !url.startsWith(`${REPO_URL}/`) && url !== `${REPO_URL}.git`) {
+    const allowedRepo =
+      url === REPO_URL || url.startsWith(`${REPO_URL}/`) || url === `${REPO_URL}.git`;
+    const allowedOrigin =
+      !isNotFound && (url === siteConfig.origin || url.startsWith(`${siteConfig.origin}/`));
+    if (!allowedRepo && !allowedOrigin) {
       errors.push(`${fileLabel}: unexpected external URL "${url}"`);
     }
   }
+}
+
+function checkBuiltHtml(html, lang, fileLabel, siteConfig, errors) {
+  checkCommonHtmlIntegrity(html, lang, fileLabel, siteConfig, false, errors);
 
   if (!html.includes(INSTALL_COMMAND)) {
     errors.push(`${fileLabel}: missing install command "${INSTALL_COMMAND}"`);
@@ -259,9 +257,93 @@ function checkBuiltHtml(html, lang, fileLabel, errors) {
     }
   }
 
-  const otherRoute = home(lang.other);
-  if (!html.includes(`href="${otherRoute}"`)) {
-    errors.push(`${fileLabel}: missing language link href="${otherRoute}"`);
+  const anchors = collectTags(html, "a");
+  const langLinks = anchors.filter((a) => Object.hasOwn(a, "data-lang-link"));
+  if (langLinks.length !== LANGS.length) {
+    errors.push(`${fileLabel}: expected ${LANGS.length} language switcher links, found ${langLinks.length}`);
+  }
+  for (const entry of LANGS) {
+    const link = langLinks.find((a) => a["data-lang-link"] === entry.code);
+    if (!link) {
+      errors.push(`${fileLabel}: missing language switcher link for "${entry.code}"`);
+      continue;
+    }
+    if (link.href !== home(entry.code)) {
+      errors.push(`${fileLabel}: language link "${entry.code}" href="${link.href}" != "${home(entry.code)}"`);
+    }
+    if (link.hreflang !== entry.html) {
+      errors.push(`${fileLabel}: language link "${entry.code}" hreflang="${link.hreflang}" != "${entry.html}"`);
+    }
+    if (entry.code === lang.code && link["aria-current"] !== "page") {
+      errors.push(`${fileLabel}: current language link "${entry.code}" missing aria-current="page"`);
+    }
+  }
+
+  const links = collectTags(html, "link");
+  const expectedCanonical = `${siteConfig.origin}${home(lang.code)}`;
+  const canonicals = links.filter((l) => l.rel === "canonical");
+  if (canonicals.length !== 1 || canonicals[0].href !== expectedCanonical) {
+    errors.push(`${fileLabel}: canonical mismatch (expected single "${expectedCanonical}")`);
+  }
+
+  const alternates = links.filter((l) => l.rel === "alternate" && l.hreflang);
+  for (const alt of LANGS) {
+    const expectedHref = `${siteConfig.origin}${home(alt.code)}`;
+    if (!alternates.some((l) => l.hreflang === alt.html && l.href === expectedHref)) {
+      errors.push(`${fileLabel}: missing hreflang="${alt.html}" -> "${expectedHref}"`);
+    }
+  }
+  const xDefaultHref = `${siteConfig.origin}${home(X_DEFAULT_LOCALE)}`;
+  if (!alternates.some((l) => l.hreflang === "x-default" && l.href === xDefaultHref)) {
+    errors.push(`${fileLabel}: missing hreflang="x-default" -> "${xDefaultHref}"`);
+  }
+
+  const metas = collectTags(html, "meta");
+  const metaByProp = (prop) => metas.find((m) => m.property === prop)?.content;
+  const metaByName = (name) => metas.find((m) => m.name === name)?.content;
+
+  const expectedOgImage = `${siteConfig.origin}${ogImagePath(lang.code)}`;
+  const expectedOgChecks = [
+    ["og:type", "website"],
+    ["og:site_name", "featctl"],
+    ["og:url", expectedCanonical],
+    ["og:locale", lang.ogLocale],
+    ["og:image", expectedOgImage],
+    ["og:image:type", "image/png"],
+    ["og:image:width", String(OG_IMAGE_WIDTH)],
+    ["og:image:height", String(OG_IMAGE_HEIGHT)],
+  ];
+  for (const [prop, expected] of expectedOgChecks) {
+    const actual = metaByProp(prop);
+    if (actual !== expected) {
+      errors.push(`${fileLabel}: meta ${prop}="${actual}" != "${expected}"`);
+    }
+  }
+  for (const prop of ["og:title", "og:description", "og:image:alt"]) {
+    if (!metaByProp(prop)) {
+      errors.push(`${fileLabel}: missing non-empty meta property="${prop}"`);
+    }
+  }
+
+  if (metaByName("twitter:card") !== "summary_large_image") {
+    errors.push(`${fileLabel}: twitter:card must be "summary_large_image"`);
+  }
+  if (metaByName("twitter:image") !== expectedOgImage) {
+    errors.push(`${fileLabel}: twitter:image="${metaByName("twitter:image")}" != "${expectedOgImage}"`);
+  }
+  for (const name of ["twitter:title", "twitter:description", "twitter:image:alt"]) {
+    if (!metaByName(name)) {
+      errors.push(`${fileLabel}: missing non-empty meta name="${name}"`);
+    }
+  }
+
+  const robotsMeta = metaByName("robots");
+  if (siteConfig.preview) {
+    if (robotsMeta !== "noindex, nofollow") {
+      errors.push(`${fileLabel}: preview build must emit robots="noindex, nofollow"`);
+    }
+  } else if (robotsMeta !== undefined) {
+    errors.push(`${fileLabel}: production landing page must not emit robots meta (found "${robotsMeta}")`);
   }
 
   if (!/<noscript>\s*<style>\.js-only\{display:none!important\}<\/style>\s*<\/noscript>/.test(html)) {
@@ -282,7 +364,8 @@ function checkBuiltHtml(html, lang, fileLabel, errors) {
       errors.push(`${fileLabel}: #preview must not contain <button> elements in static HTML`);
     }
     const progressHtml =
-      previewSection.match(/<ol\b[^>]*\bclass="[^"]*\bprogress\b[^"]*"[^>]*>([\s\S]*?)<\/ol>/i)?.[1] || "";
+      previewSection.match(/<ol\b[^>]*\bclass="[^"]*\bprogress\b[^"]*"[^>]*>([\s\S]*?)<\/ol>/i)?.[1] ||
+      "";
     const progressItems = progressHtml.match(/<li\b[^>]*>/gi) || [];
     const litItems = progressHtml.match(/<li\b[^>]*\bclass="[^"]*\bon\b[^"]*"[^>]*>/gi) || [];
     if (progressItems.length !== 6 || litItems.length !== 1) {
@@ -312,7 +395,109 @@ function checkBuiltHtml(html, lang, fileLabel, errors) {
   }
 }
 
-const ALLOWED_ASSET_NS_URLS = new Set(["http://www.w3.org/2000/svg"]);
+function checkNotFoundHtml(html, lang, fileLabel, siteConfig, errors) {
+  checkCommonHtmlIntegrity(html, lang, fileLabel, siteConfig, true, errors);
+
+  const metas = collectTags(html, "meta");
+  const robotsMeta = metas.find((m) => m.name === "robots")?.content;
+  if (robotsMeta !== "noindex, nofollow") {
+    errors.push(`${fileLabel}: 404 page must emit robots="noindex, nofollow"`);
+  }
+
+  const links = collectTags(html, "link");
+  if (links.some((l) => l.rel === "canonical")) {
+    errors.push(`${fileLabel}: 404 page must not emit canonical link`);
+  }
+  if (links.some((l) => l.rel === "alternate" && l.hreflang)) {
+    errors.push(`${fileLabel}: 404 page must not emit hreflang links`);
+  }
+  if (metas.some((m) => m.property?.startsWith("og:"))) {
+    errors.push(`${fileLabel}: 404 page must not emit Open Graph meta tags`);
+  }
+
+  const anchors = collectTags(html, "a");
+  for (const entry of LANGS) {
+    const expectedHref = home(entry.code);
+    if (!anchors.some((a) => a.href === expectedHref)) {
+      errors.push(`${fileLabel}: 404 page missing language home link "${expectedHref}"`);
+    }
+  }
+}
+
+function checkSitemapXml(distDir, siteConfig, errors) {
+  const sitemapPath = path.join(distDir, "sitemap.xml");
+  if (!fs.existsSync(sitemapPath)) {
+    errors.push(`Missing sitemap.xml: ${sitemapPath}`);
+    return;
+  }
+
+  const xml = fs.readFileSync(sitemapPath, "utf8");
+  if (!xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')) {
+    errors.push("sitemap.xml missing XML declaration");
+  }
+
+  const urlBlocks = [...xml.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((m) => m[1]);
+  if (urlBlocks.length !== LANGS.length) {
+    errors.push(`sitemap.xml expected ${LANGS.length} <url> entries, found ${urlBlocks.length}`);
+  }
+
+  const locs = new Set(urlBlocks.map((block) => block.match(/<loc>([^<]+)<\/loc>/)?.[1]));
+  for (const lang of LANGS) {
+    const expectedLoc = `${siteConfig.origin}${home(lang.code)}`;
+    if (!locs.has(expectedLoc)) {
+      errors.push(`sitemap.xml missing <loc>${expectedLoc}</loc>`);
+    }
+  }
+
+  for (const block of urlBlocks) {
+    const loc = block.match(/<loc>([^<]+)<\/loc>/)?.[1] || "<unknown>";
+    for (const alt of LANGS) {
+      const expectedHref = `${siteConfig.origin}${home(alt.code)}`;
+      const expectedTag = `rel="alternate" hreflang="${alt.html}" href="${expectedHref}"`;
+      if (!block.includes(expectedTag)) {
+        errors.push(`sitemap.xml ${loc} missing alternate ${alt.html}`);
+      }
+    }
+    const xDefaultHref = `${siteConfig.origin}${home(X_DEFAULT_LOCALE)}`;
+    if (!block.includes(`rel="alternate" hreflang="x-default" href="${xDefaultHref}"`)) {
+      errors.push(`sitemap.xml ${loc} missing x-default alternate`);
+    }
+  }
+}
+
+function checkRobotsTxt(distDir, siteConfig, errors) {
+  const robotsPath = path.join(distDir, "robots.txt");
+  if (!fs.existsSync(robotsPath)) {
+    errors.push(`Missing robots.txt: ${robotsPath}`);
+    return;
+  }
+  const actual = fs.readFileSync(robotsPath, "utf8");
+  const expected = renderRobots(siteConfig);
+  if (actual !== expected) {
+    errors.push(`robots.txt mismatch (expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)})`);
+  }
+}
+
+function checkOgImages(distDir, errors) {
+  for (const lang of LANGS) {
+    const rel = `og/${lang.code}.png`;
+    const ogPath = path.join(distDir, rel);
+    if (!fs.existsSync(ogPath)) {
+      errors.push(`Missing OG image: ${ogPath}`);
+      continue;
+    }
+    try {
+      const dims = parsePngDimensions(fs.readFileSync(ogPath));
+      if (dims.width !== OG_IMAGE_WIDTH || dims.height !== OG_IMAGE_HEIGHT) {
+        errors.push(
+          `${rel}: dimensions ${dims.width}x${dims.height} != ${OG_IMAGE_WIDTH}x${OG_IMAGE_HEIGHT}`
+        );
+      }
+    } catch (err) {
+      errors.push(`${rel}: ${err.message}`);
+    }
+  }
+}
 
 function checkAssetUrls(source, label, errors, { allowSvgNs = false } = {}) {
   for (const m of source.matchAll(/https?:\/\/[^\s"'<>)]+/gi)) {
@@ -326,11 +511,15 @@ export function runChecks({
   repoRoot = path.resolve(SITE_DIR, ".."),
   contentDir = path.join(SITE_DIR, "content"),
   budgetBytes = BUDGET_GZIP_BYTES,
+  siteOrigin,
+  siteEnv,
+  preview,
 } = {}) {
+  const siteConfig = resolveSiteConfig({ siteOrigin, siteEnv, preview });
   const errors = [];
 
   checkRepoSync(repoRoot, errors);
-  checkContent(contentDir, errors);
+  errors.push(...auditAllLocales(contentDir));
 
   const cssPath = path.join(distDir, "site.css");
   const demoPath = path.join(distDir, "demo.js");
@@ -362,47 +551,61 @@ export function runChecks({
     const jsBytes = appBytes + demoBytes;
 
     for (const lang of LANGS) {
-      const rel = lang.code === "zh" ? "index.html" : `${lang.code}/index.html`;
+      const rel = pageFile(lang.code);
       const htmlPath = path.join(distDir, rel);
       if (!fs.existsSync(htmlPath)) {
         errors.push(`Missing built page: ${htmlPath}`);
-        continue;
+      } else {
+        const html = fs.readFileSync(htmlPath, "utf8");
+        checkBuiltHtml(html, lang, rel, siteConfig, errors);
+
+        const pageAppVer = html.match(/<script\s+type="module"\s+src="\/app\.js\?v=([^"]+)"/)?.[1];
+        if (appDemoImportVer && pageAppVer && appDemoImportVer !== pageAppVer) {
+          errors.push(
+            `${rel}: app.js ./demo.js?v=${appDemoImportVer} does not match page asset v=${pageAppVer}`
+          );
+        }
+
+        const htmlBytes = gzipSize(html);
+        const totalBytes = htmlBytes + cssBytes + jsBytes;
+        budgets[lang.code] = {
+          route: home(lang.code),
+          htmlBytes,
+          cssBytes,
+          appBytes,
+          demoBytes,
+          jsBytes,
+          totalBytes,
+          budgetBytes,
+        };
+
+        if (totalBytes > budgetBytes) {
+          errors.push(
+            `${rel}: gzip-9 total ${totalBytes} B exceeds budget ${budgetBytes} B (HTML ${htmlBytes} + CSS ${cssBytes} + JS ${jsBytes})`
+          );
+        }
       }
 
-      const html = fs.readFileSync(htmlPath, "utf8");
-      checkBuiltHtml(html, lang, rel, errors);
-
-      const pageAppVer = html.match(/<script\s+type="module"\s+src="\/app\.js\?v=([^"]+)"/)?.[1];
-      if (appDemoImportVer && pageAppVer && appDemoImportVer !== pageAppVer) {
-        errors.push(`${rel}: app.js ./demo.js?v=${appDemoImportVer} does not match page asset v=${pageAppVer}`);
-      }
-
-      const htmlBytes = gzipSize(html);
-      const totalBytes = htmlBytes + cssBytes + jsBytes;
-      budgets[lang.code] = {
-        route: lang.code === "zh" ? "/" : `/${lang.code}/`,
-        htmlBytes,
-        cssBytes,
-        appBytes,
-        demoBytes,
-        jsBytes,
-        totalBytes,
-        budgetBytes,
-      };
-
-      if (totalBytes > budgetBytes) {
-        errors.push(
-          `${rel}: gzip-9 total ${totalBytes} B exceeds budget ${budgetBytes} B (HTML ${htmlBytes} + CSS ${cssBytes} + JS ${jsBytes})`
-        );
+      const rel404 = notFoundFile(lang.code);
+      const path404 = path.join(distDir, rel404);
+      if (!fs.existsSync(path404)) {
+        errors.push(`Missing built 404 page: ${path404}`);
+      } else {
+        const html404 = fs.readFileSync(path404, "utf8");
+        checkNotFoundHtml(html404, lang, rel404, siteConfig, errors);
       }
     }
   }
+
+  checkOgImages(distDir, errors);
+  checkSitemapXml(distDir, siteConfig, errors);
+  checkRobotsTxt(distDir, siteConfig, errors);
 
   if (errors.length > 0) {
     throw new Error(`Site check failed with ${errors.length} issue(s):\n- ${errors.join("\n- ")}`);
   }
 
-  return { ok: true, budgets };
+  return { ok: true, siteConfig, budgets };
 }
 
 function isMainModule() {
@@ -411,7 +614,9 @@ function isMainModule() {
 
 if (isMainModule()) {
   const result = runChecks();
-  console.log("All featctl site checks passed:");
+  console.log(
+    `All featctl site checks passed (env=${result.siteConfig.siteEnv}, origin=${result.siteConfig.origin}):`
+  );
   for (const lang of LANGS) {
     const b = result.budgets[lang.code];
     console.log(

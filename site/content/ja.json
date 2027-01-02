@@ -1,0 +1,185 @@
+{
+  "meta": {
+    "title": "featctl · AI が実装する前に、テストで合意する",
+    "description": "AI エージェントがコードを書く前に検証可能な受け入れ手順で合意し、独立したチェッカーにコミット済み差分をテストさせられます。"
+  },
+  "skip": "メインコンテンツへ移動",
+  "nav": {
+    "label": "メインナビゲーション",
+    "preview": "試してみる",
+    "how": "仕組み",
+    "setup": "導入手順",
+    "faq": "よくある質問",
+    "mobileSetup": "導入",
+    "github": "GitHub",
+    "langAria": "言語を選択",
+    "themeLight": "ライトモードに切り替え",
+    "themeDark": "ダークモードに切り替え",
+    "themeSwitchedLight": "ライトモードに切り替えました。",
+    "themeSwitchedDark": "ダークモードに切り替えました。"
+  },
+  "hero": {
+    "titleLine1": "AI が実装する前に、",
+    "titleLine2": "テストで合意する。",
+    "lead": "featctl を使えば、何を確認し何が見えるべきかを AI エージェントと事前に合意できます。コミット後は、独立したチェッカーが実装者の見落としをテストできます。",
+    "installCta": "featctl をインストール",
+    "docsCta": "ドキュメントを読む"
+  },
+  "preview": {
+    "title": "操作デモ · AI は実行されません",
+    "reset": "リセット",
+    "listTitle": "週末の旅行",
+    "counterSuffix": " 件未完了",
+    "visibleSuffix": " 件表示",
+    "completedLabel": "完了",
+    "openLabel": "未完了",
+    "emptyText": "未完了のタスクはありません",
+    "filterLabel": "未完了のみ表示",
+    "viewsLabel": "デザインを比較",
+    "viewBefore": "変更前",
+    "viewPreview": "デザイン案",
+    "backToDesign": "デザインに戻る",
+    "ruleLabel": "合意ルール",
+    "ruleText": "フィルターで未完了のみ表示。最後を完了すると件数は 0 に。オフにすると全 4 件が戻ります。",
+    "noscriptCta": "自分のプロジェクトで試す",
+    "noscriptNote": "6 ステップのデモを試すには JavaScript を有効にしてください",
+    "tasks": {
+      "tickets": "電車の切符を予約する",
+      "map": "地図をダウンロードする",
+      "booking": "予約を確認する",
+      "bag": "荷物をまとめる"
+    },
+    "phases": {
+      "request": {
+        "title": "依頼内容",
+        "explain": "このリストに「未完了のみ表示」スイッチを追加してください。",
+        "cta": "プレビューを依頼",
+        "note": "タスクにチェックを入れてみてください"
+      },
+      "design": {
+        "title": "デザインを確認",
+        "explain": "完了済みタスクを非表示にします。最後の 1 件を完了したら件数は 0。フィルターをオフにしたら全 4 件が戻るはずです。",
+        "explainBefore": "変更前は 4 件すべてのタスクが並んで表示されます。プレビューに戻ってフィルターを試してください。",
+        "cta": "デザインを承認",
+        "ctaTryFilter": "フィルターを試す",
+        "note": "3 つの条件を確認",
+        "noteBefore": "プレビューに戻る",
+        "noteTryFilter": "スイッチを直接押しても試せます"
+      },
+      "commitA": {
+        "title": "実装者がコミット A を作成",
+        "explain": "実装者は承認されたデザイン通りに実装し、スイッチも確認しました。完了済みは隠れます。何を見落としているでしょうか？",
+        "explainCaught": "見抜きましたね。未完了タスクは残っていないのに、件数が 1 のままです。元の 4 件でチェッカーにもう一度テストしてもらいましょう。",
+        "cta": "独立チェックを実行",
+        "note": "元の 4 件 · Tier 2",
+        "noteCaught": "Tier 2 を宣言"
+      },
+      "checkA": {
+        "title": "コミット A は修正が必要",
+        "explain": "チェッカーがフィルターをオンにしたまま最後のタスクを完了しました。リストは空なのに件数が 1 のまま（期待値は 0）。ドラフト作成はブロックされます。",
+        "explainUnfiltered": "4 件すべて完了しているのに、件数が 1 と表示されています。チェッカーは request_changes を記録し、修正を求めました。",
+        "cta": "修正してコミット B を作成",
+        "note": "request_changes"
+      },
+      "commitB": {
+        "title": "コミット B は再チェックが必要",
+        "explain": "実装者は件数を修正し、回帰テストを追加して再コミットしました。A に対する判定は B には引き継がれません。",
+        "cta": "同じチェックを再実行",
+        "note": "同じ 4 件のタスク"
+      },
+      "checkB": {
+        "title": "コミット B がチェックに合格",
+        "explain": "件数は 0 になり、フィルターをオフにすると 4 件すべて戻ります。次は証跡を集め、ドラフトを作成できるか確認します。",
+        "explainUnfiltered": "4 件すべて表示され、件数も 0 です。このチェックは合格しました。続いて証跡の確認とドラフト作成条件の検証を行います。",
+        "cta": "もう一度試す",
+        "note": "PR は作成されません"
+      }
+    }
+  },
+  "factsBar": {
+    "worksWithLabel": "対応ツール",
+    "runsOnLabel": "動作環境",
+    "openSourceLabel": "オープンソース",
+    "openSourceValue": "CLI と Skill · MIT ライセンス"
+  },
+  "how": {
+    "title": "本当に動くか、どう確かめる？",
+    "lead": "スイッチが動くだけではバグを見落とします。最後のタスクを完了したとき、件数とリストは一致していますか？",
+    "cards": {
+      "designer": {
+        "eyebrow": "01 / Designer",
+        "title": "テスト内容を先に合意",
+        "body": "フィルターをオンにすれば未完了だけを表示。すべて完了すれば件数は 0。オフにすれば元の 4 件がすべて戻ります。",
+        "example": "エージェントは仕様とテスト手順を outcome.md に記録します。UI の合意が必要ならクリック可能なモックも用意できます。"
+      },
+      "builder": {
+        "eyebrow": "02 / Builder",
+        "title": "実装して実画面で確認",
+        "body": "合意後、実装者がコードを変更し、実ページでフィルターを操作。プロジェクトのテストを実行し、スクリーンショットを残してコミットします。",
+        "example": "設定済みのライブプレビューでスモークテストを実行できますが、事前のデザイン承認が最優先です。"
+      },
+      "checker": {
+        "eyebrow": "03 / Checker",
+        "title": "独立した視点で検証",
+        "body": "チェッカーは実装者の説明を見ず、コミットと合意済みテストだけを受け取ります。フィルターをオンにして最後のタスクを完了し、件数を確かめます。",
+        "example": "この例では Tier 2 を宣言しています。修正には新しいコミットと再チェックが必要です。"
+      }
+    }
+  },
+  "setup": {
+    "title": "自分のプロジェクトで試す",
+    "lead": "ローカルモードならリモート PR を作らずにリハーサルできます。macOS または Linux 上で uv、Python 3.12+、Git、Bash が必要です。",
+    "copy": "コピー",
+    "copied": "コピーしました",
+    "copyManual": "選択済みです。手動でコピーしてください。",
+    "step1": {
+      "title": "CLI をインストール",
+      "body": "GitHub のデフォルトブランチから CLI をインストールします（現行リリース v0.8.0、Python 実行時依存パッケージ 0 個）。",
+      "copyAria": "インストールコマンドをコピー"
+    },
+    "step2": {
+      "title": "Git リポジトリのルートで初期化",
+      "runtimeGroupLabel": "エージェントを選択",
+      "copyAria": "初期化コマンドをコピー",
+      "skillPathLabel": "インストール先 Skill パス:",
+      "preserveNote": ".featctl.toml が既にある場合、--force を指定しない限り featctl init は既存設定を保持します。リハーサル前に forge.provider が local であることを確認してください。",
+      "noscriptHeading": "他ランタイム向けのコマンド:"
+    },
+    "step3": {
+      "title": "エージェントに依頼を渡す",
+      "body": "プロジェクトのテストコマンドを .featctl.toml に追記し、初期設定ファイルを確認・コミットして機能ブランチへ切り替えたら、次の依頼をエージェントに送ります。",
+      "copyAria": "依頼例をコピー",
+      "prompt": "/featctl TASK-7 を使って、タスクリストに「未完了のみ表示」スイッチを追加してください。この演習では Tier 2 を使用します。プレビューとテスト計画を提示し、承認を得てから実装を始めてください。"
+    }
+  },
+  "faq": {
+    "title": "よくある質問",
+    "lead": "このデモはページ上のサンプルリストを変更するだけです。リポジトリの読み取り、コマンド実行、プルリクエスト作成は一切行いません。",
+    "items": {
+      "mock": {
+        "q": "すべての依頼でクリック可能なモックが作られますか？",
+        "a1": "いいえ。バックエンドの変更は入出力例を含むテキストで進められます。UI のすり合わせが必要な場合のみ、エージェントが design-mock.html を作成できます。あなたが明示的に合意した後、エージェントは featctl preview TASK-7 --stage design --approve でそのリビジョンを記録します。"
+      },
+      "checker": {
+        "q": "独立チェックはいつ必須になりますか？",
+        "a1": "v0.8.0 では [checker].enforce の既定値は false です。それでも、現在のコミットに未解決の request_changes 判定（同一 HEAD での古いチェックパックのドリフトを含む）がある場合、リスク階層にかかわらず常に featctl ship がブロックされます。enforce = true でない場合、有効な承認がない Tier 2/3 作業や protected_invariant_paths の編集はハードブロックではなく警告になります。ドラフト作成前に毎回 HEAD に対する独立承認の合格を必須にするには、.featctl.toml の [checker] で enforce = true を設定してください。",
+        "a2": "チェッカーは [checker].command を使って HEAD の一時的な読み取り専用 detached worktree 内で実行するか、featctl check TASK-7 --pack でパックを作成して別の独立セッションに渡し、--result-file で判定結果を記録する方法で実行できます。"
+      },
+      "merge": {
+        "q": "チェックに合格するとコードは自動マージされますか？",
+        "a1": "いいえ。クリーンなコミット上で featctl bundle TASK-7 --explain を実行して ready_to_ship と blockers を確認し、続いて featctl ship TASK-7 --dry-run でローカル検証を行います。リモート公開には権限、origin、認証済みの gh または glab CLI、およびプッシュ済みの検証済みブランチが必要です。forge.auto_merge = \"off\" が固定されているため、featctl は Draft PR のみを作成し、自動マージは一切行いません。"
+      }
+    }
+  },
+  "footer": {
+    "source": "GitHub でソースを見る ↗",
+    "top": "トップへ戻る ↑"
+  },
+  "noscriptNotice": "JavaScript が無効になっています。すべての導入コマンド、Skill パス、よくある質問、言語リンクはスクリプトなしで利用できます。",
+  "notFound": {
+    "title": "ページが見つかりません",
+    "lead": "このアドレスは featctl サイトに存在しません。トップページに戻るか、下から別の言語を選んでください。",
+    "homeCta": "トップへ戻る",
+    "languagesLabel": "対応言語"
+  }
+}

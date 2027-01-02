@@ -21,6 +21,7 @@ import {
   visibleTaskIds,
 } from "../src/demo.js";
 import { VERSION } from "../src/facts.js";
+import { LANGS } from "../src/langs.js";
 import { SITE_DIR, buildSite } from "../scripts/build.mjs";
 import { runChecks } from "../scripts/check.mjs";
 
@@ -416,10 +417,13 @@ test("check.mjs enforces content and built HTML version parity against facts.VER
     const distDir = path.join(workDir, "dist");
     fs.mkdirSync(contentDir, { recursive: true });
 
-    const enRaw = fs.readFileSync(path.join(SITE_DIR, "content", "en.json"), "utf8");
-    const zhRaw = fs.readFileSync(path.join(SITE_DIR, "content", "zh.json"), "utf8");
-    fs.writeFileSync(path.join(contentDir, "en.json"), enRaw, "utf8");
-    fs.writeFileSync(path.join(contentDir, "zh.json"), zhRaw, "utf8");
+    const rawByCode = {};
+    for (const lang of LANGS) {
+      const raw = fs.readFileSync(path.join(SITE_DIR, "content", `${lang.code}.json`), "utf8");
+      rawByCode[lang.code] = raw;
+      fs.writeFileSync(path.join(contentDir, `${lang.code}.json`), raw, "utf8");
+    }
+    const enRaw = rawByCode.en;
 
     buildSite({ outDir: distDir, contentDir });
     assert.equal(runChecks({ distDir, contentDir }).ok, true);
@@ -446,11 +450,20 @@ test("check.mjs enforces content and built HTML version parity against facts.VER
 
     fs.writeFileSync(path.join(contentDir, "en.json"), enRaw, "utf8");
     const indexPath = path.join(distDir, "index.html");
-    const driftedHtml = fs.readFileSync(indexPath, "utf8").replace(`v${VERSION}`, "v0.9.0");
+    const cleanIndexHtml = fs.readFileSync(indexPath, "utf8");
+
+    const driftedHtml = cleanIndexHtml.replace(`v${VERSION}`, "v0.9.0");
     fs.writeFileSync(indexPath, driftedHtml, "utf8");
     assert.throws(
       () => runChecks({ distDir, contentDir }),
       /index\.html: contains mismatched version "v0\.9\.0"/
+    );
+
+    const bareDriftedHtml = cleanIndexHtml.replace("</body>", "<p>0.7.0</p></body>");
+    fs.writeFileSync(indexPath, bareDriftedHtml, "utf8");
+    assert.throws(
+      () => runChecks({ distDir, contentDir }),
+      /index\.html: contains mismatched version "0\.7\.0"/
     );
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
