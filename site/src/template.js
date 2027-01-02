@@ -12,25 +12,51 @@ import {
   getRuntime,
   initCommand,
 } from "./facts.js";
-import { getLang, home } from "./langs.js";
+import { DEFAULT_SITE_ORIGIN, escapeHtml, renderHead } from "./head.js";
+import { LANGS, getLang, home } from "./langs.js";
+
+export { escapeHtml } from "./head.js";
 
 const HOW_ORDER = Object.freeze(["designer", "builder", "checker"]);
 const FAQ_ORDER = Object.freeze(["mock", "checker", "merge"]);
 
-export function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
+const SVG_SPRITE = `<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+ <symbol id="again" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></symbol>
+ <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="1.4"/><path d="M15 5V3H4v13h1"/></symbol>
+ <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" stroke-width="2.3"/></symbol>
+ <symbol id="list" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v5m8-5v5M3 10h18M8 15h3"/></symbol>
+ <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></symbol>
+ <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9.4 9.4 0 0 1 10 3a9.4 9.4 0 1 0 11 11Z"/></symbol>
+ <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/></symbol>
+ <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+</defs>
+</svg>`;
 
 export function safeJson(value) {
   return JSON.stringify(value)
     .replaceAll("&", "\\u0026")
     .replaceAll("<", "\\u003c")
     .replaceAll(">", "\\u003e");
+}
+
+function renderLangMenu(copy, lang) {
+  const options = LANGS.map((entry) => {
+    const currentAttr = entry.code === lang.code ? ' aria-current="page"' : "";
+    return `<li><a class="langOption" data-lang-link="${escapeHtml(entry.code)}" href="${escapeHtml(home(entry.code))}" lang="${escapeHtml(entry.html)}" hreflang="${escapeHtml(entry.html)}"${currentAttr}><span>${escapeHtml(entry.name)}</span><span class="mono langTag" aria-hidden="true">${escapeHtml(entry.html)}</span></a></li>`;
+  }).join("");
+
+  return `<details id="langMenu" class="langMenu"><summary class="ghost" aria-label="${escapeHtml(`${copy.nav.langAria}: ${lang.name}`)}" title="${escapeHtml(lang.name)}"><svg class="globe" width="17" height="17" aria-hidden="true"><use href="#globe"/></svg><span class="langCode">${escapeHtml(lang.shortName)}</span></summary><ul class="langList" aria-label="${escapeHtml(copy.nav.langAria)}">${options}</ul></details>`;
+}
+
+function renderThemeButton(copy) {
+  return `<button type="button" id="theme" class="ghost js-only" data-light-label="${escapeHtml(copy.nav.themeLight)}" data-dark-label="${escapeHtml(copy.nav.themeDark)}" data-switched-light="${escapeHtml(copy.nav.themeSwitchedLight)}" data-switched-dark="${escapeHtml(copy.nav.themeSwitchedDark)}" aria-label="${escapeHtml(copy.nav.themeDark)}" title="${escapeHtml(copy.nav.themeDark)}" aria-pressed="false"><svg width="18" height="18" aria-hidden="true"><use href="#moon"/></svg></button>`;
+}
+
+function renderFooter(copy) {
+  const footerMeta = `featctl v${VERSION} · ${REQUIREMENTS.license}`;
+  return `<footer class="band"><div class="wrap flex between foot"><span class="mono" translate="no">${escapeHtml(footerMeta)}</span><a href="${escapeHtml(REPO_URL)}" target="_blank" rel="noopener noreferrer">${escapeHtml(copy.footer.source)}</a><a href="#top" class="link">${escapeHtml(copy.footer.top)}</a></div></footer>`;
 }
 
 function renderPreviewTasks(copy) {
@@ -82,13 +108,11 @@ function renderFaqItems(copy) {
   }).join("");
 }
 
-export function renderPage(copy, langInput, assetVersion) {
+export function renderPage(copy, langInput, assetVersion, siteConfig = {}) {
   const lang = typeof langInput === "string" ? getLang(langInput) : getLang(langInput?.code);
-  const otherLang = getLang(lang.other);
   const defaultRt = getRuntime(DEFAULT_RUNTIME);
   const defaultInit = initCommand(DEFAULT_RUNTIME, DEFAULT_FORGE);
-  const docsUrl = DOCS_URLS[lang.code];
-  const versionParam = encodeURIComponent(String(assetVersion || "1"));
+  const docsUrl = DOCS_URLS[lang.docs];
   const initialRemaining = remainingCount(createInitialState());
 
   const worksWithValue = [
@@ -97,44 +121,27 @@ export function renderPage(copy, langInput, assetVersion) {
     RUNTIME_BY_ID.antigravity.label,
   ].join(" · ");
   const runsOnValue = [...REQUIREMENTS.os, `Python ${REQUIREMENTS.python}`].join(" · ");
-  const footerMeta = `featctl v${VERSION} · ${REQUIREMENTS.license}`;
 
-  return `<!doctype html>
-<html lang="${escapeHtml(lang.html)}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="${escapeHtml(copy.meta.description)}">
-<title>${escapeHtml(copy.meta.title)}</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23344cc1%27 stroke-width=%272.2%27 stroke-linecap=%27square%27%3E%3Cpath d=%27M8 3H3v18h5M16 3h5v18h-5M8 12h8M12 8v8%27/%3E%3C/svg%3E">
-<script>try{var t=localStorage.getItem("featctl-theme");if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme:dark)").matches))document.documentElement.classList.add("dark")}catch{}</script>
-<noscript><style>.js-only{display:none!important}</style></noscript>
-<link rel="stylesheet" href="/site.css?v=${versionParam}">
-<link rel="modulepreload" href="/demo.js?v=${versionParam}">
-<script type="module" src="/app.js?v=${versionParam}"></script>
-</head>
+  const head = renderHead({
+    copy,
+    lang,
+    assetVersion,
+    origin: siteConfig.origin ?? DEFAULT_SITE_ORIGIN,
+    preview: Boolean(siteConfig.preview),
+    isNotFound: false,
+  });
+
+  return `${head}
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-<defs>
- <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
- <symbol id="again" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></symbol>
- <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="1.4"/><path d="M15 5V3H4v13h1"/></symbol>
- <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" stroke-width="2.3"/></symbol>
- <symbol id="list" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v5m8-5v5M3 10h18M8 15h3"/></symbol>
- <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></symbol>
- <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9.4 9.4 0 0 1 10 3a9.4 9.4 0 1 0 11 11Z"/></symbol>
- <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/></symbol>
- <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
-</defs>
-</svg>
+${SVG_SPRITE}
 <a href="#main-content" class="skip button">${escapeHtml(copy.skip)}</a>
 <header class="band" id="top"><div class="wrap top">
  <a class="brand" href="#top"><svg viewBox="0 0 24 24" class="mark" aria-hidden="true"><path d="M8 3H3v18h5M16 3h5v18h-5M8 12h8M12 8v8"/></svg><span translate="no">featctl</span></a>
  <nav class="flex" aria-label="${escapeHtml(copy.nav.label)}"><a href="#preview">${escapeHtml(copy.nav.preview)}</a><a href="#how">${escapeHtml(copy.nav.how)}</a><a href="#setup">${escapeHtml(copy.nav.setup)}</a><a href="#faq">${escapeHtml(copy.nav.faq)}</a></nav>
  <div class="tools">
   <a href="#setup" class="mobileSetup ghost">${escapeHtml(copy.nav.mobileSetup)}</a>
-  <a id="lang" class="ghost" href="${escapeHtml(home(otherLang.code))}" lang="${escapeHtml(otherLang.html)}" hreflang="${escapeHtml(otherLang.html)}" aria-label="${escapeHtml(copy.nav.langAria)}"><svg class="globe" width="17" height="17" aria-hidden="true"><use href="#globe"/></svg><span>${escapeHtml(otherLang.shortName)}</span></a>
-  <button type="button" id="theme" class="ghost js-only" data-light-label="${escapeHtml(copy.nav.themeLight)}" data-dark-label="${escapeHtml(copy.nav.themeDark)}" data-switched-light="${escapeHtml(copy.nav.themeSwitchedLight)}" data-switched-dark="${escapeHtml(copy.nav.themeSwitchedDark)}" aria-label="${escapeHtml(copy.nav.themeDark)}" title="${escapeHtml(copy.nav.themeDark)}" aria-pressed="false"><svg width="18" height="18" aria-hidden="true"><use href="#moon"/></svg></button>
+  ${renderLangMenu(copy, lang)}
+  ${renderThemeButton(copy)}
   <a class="button" href="${escapeHtml(REPO_URL)}" target="_blank" rel="noopener noreferrer">${escapeHtml(copy.nav.github)}</a>
  </div>
 </div></header>
@@ -202,10 +209,55 @@ export function renderPage(copy, langInput, assetVersion) {
   ${renderFaqItems(copy)}
  </div></section>
 </main>
-<footer class="band"><div class="wrap flex between foot"><span class="mono" translate="no">${escapeHtml(footerMeta)}</span><a href="${escapeHtml(REPO_URL)}" target="_blank" rel="noopener noreferrer">${escapeHtml(copy.footer.source)}</a><a href="#top" class="link">${escapeHtml(copy.footer.top)}</a></div></footer>
+${renderFooter(copy)}
 <div id="live" role="status" aria-live="polite" class="sr"></div>
 <noscript><div class="noscriptBar"><div class="wrap"><p class="small">${escapeHtml(copy.noscriptNotice)}</p></div></div></noscript>
 <script type="application/json" id="demo-copy">${safeJson(copy.preview)}</script>
+</body>
+</html>
+`;
+}
+
+export function renderNotFoundPage(copy, langInput, assetVersion, siteConfig = {}) {
+  const lang = typeof langInput === "string" ? getLang(langInput) : getLang(langInput?.code);
+  const head = renderHead({
+    copy,
+    lang,
+    assetVersion,
+    origin: siteConfig.origin ?? DEFAULT_SITE_ORIGIN,
+    preview: Boolean(siteConfig.preview),
+    isNotFound: true,
+  });
+
+  const langLinks = LANGS.map(
+    (entry) =>
+      `<a class="button" href="${escapeHtml(home(entry.code))}" lang="${escapeHtml(entry.html)}" hreflang="${escapeHtml(entry.html)}">${escapeHtml(entry.name)}</a>`
+  ).join("");
+
+  return `${head}
+<body>
+${SVG_SPRITE}
+<a href="#main-content" class="skip button">${escapeHtml(copy.skip)}</a>
+<header class="band" id="top"><div class="wrap top">
+ <a class="brand" href="${escapeHtml(home(lang.code))}"><svg viewBox="0 0 24 24" class="mark" aria-hidden="true"><path d="M8 3H3v18h5M16 3h5v18h-5M8 12h8M12 8v8"/></svg><span translate="no">featctl</span></a>
+ <div class="tools">
+  ${renderLangMenu(copy, lang)}
+  ${renderThemeButton(copy)}
+  <a class="button" href="${escapeHtml(REPO_URL)}" target="_blank" rel="noopener noreferrer">${escapeHtml(copy.nav.github)}</a>
+ </div>
+</div></header>
+<main id="main-content" tabindex="-1">
+ <section class="band"><div class="wrap notFound">
+  <p class="eyebrow" translate="no">404</p>
+  <h1>${escapeHtml(copy.notFound.title)}</h1>
+  <p class="lead">${escapeHtml(copy.notFound.lead)}</p>
+  <p class="flex"><a class="button primary" href="${escapeHtml(home(lang.code))}">${escapeHtml(copy.notFound.homeCta)}</a></p>
+  <nav class="notFoundLangs" aria-label="${escapeHtml(copy.notFound.languagesLabel)}">${langLinks}</nav>
+ </div></section>
+</main>
+${renderFooter(copy)}
+<div id="live" role="status" aria-live="polite" class="sr"></div>
+<noscript><div class="noscriptBar"><div class="wrap"><p class="small">${escapeHtml(copy.noscriptNotice)}</p></div></div></noscript>
 </body>
 </html>
 `;

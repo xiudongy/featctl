@@ -54,6 +54,12 @@ body {
   overflow-wrap: anywhere;
 }
 
+:is(:lang(zh), :lang(zh-Hant), :lang(ja)) body {
+  line-break: strict;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
 h1,
 h2,
 h3,
@@ -81,6 +87,10 @@ h3 {
   font-size: 18px;
 }
 
+:is(:lang(de), :lang(ru)) :is(h1, h2, h3, p, summary, .task .label, .lead) {
+  hyphens: auto;
+}
+
 a,
 button,
 summary {
@@ -93,9 +103,11 @@ a {
   text-underline-offset: 4px;
 }
 
-a:hover,
-summary:hover {
-  color: var(--blueText);
+@media (hover: hover) {
+  a:hover,
+  summary:hover {
+    color: var(--blueText);
+  }
 }
 
 button {
@@ -103,6 +115,10 @@ button {
   background: transparent;
   padding: 0;
   border: none;
+}
+
+summary::-webkit-details-marker {
+  display: none;
 }
 
 button:focus-visible,
@@ -152,12 +168,14 @@ nav a,
   text-align: center;
 }
 
-.button:hover,
-.ghost:hover,
-.switcher button:hover,
-.pick button:hover {
-  background: var(--wash);
-  color: var(--ink);
+@media (hover: hover) {
+  .button:hover,
+  .ghost:hover,
+  .switcher button:hover,
+  .pick button:hover {
+    background: var(--wash);
+    color: var(--ink);
+  }
 }
 
 .primary {
@@ -166,10 +184,12 @@ nav a,
   border-color: var(--ink);
 }
 
-.primary:hover {
-  background: var(--blue);
-  border-color: var(--blue);
-  color: var(--paper);
+@media (hover: hover) {
+  .primary:hover {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: var(--paper);
+  }
 }
 
 .ghost {
@@ -238,6 +258,7 @@ header {
   gap: 34px;
   padding: 7px 18px 7px var(--pad);
   min-height: 62px;
+  position: relative;
 }
 
 .brand {
@@ -280,6 +301,79 @@ nav a,
   margin-left: 5px;
 }
 
+.langMenu {
+  position: relative;
+}
+
+.langMenu > summary {
+  list-style: none;
+  white-space: nowrap;
+}
+
+.langMenu[open] > summary {
+  background: var(--wash);
+  color: var(--ink);
+}
+
+.langList {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  list-style: none;
+  padding: 6px;
+  width: 236px;
+  max-width: min(260px, calc(100vw - 24px));
+  max-height: min(70vh, 480px);
+  overflow-y: auto;
+  background: var(--white);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  box-shadow: 0 10px 26px #141c451c, 0 2px 6px #141c450d;
+}
+
+:root.dark .langList {
+  box-shadow: 0 12px 28px #00000070, 0 2px 6px #00000040;
+}
+
+.langOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+@media (hover: hover) {
+  .langOption:hover {
+    background: var(--wash);
+    color: var(--ink);
+  }
+}
+
+.langOption[aria-current="page"] {
+  background: var(--blueLight);
+  color: var(--blueText);
+  font-weight: 600;
+}
+
+.langTag {
+  font-size: 12px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.langOption[aria-current="page"] .langTag {
+  color: var(--blueText);
+}
+
 #theme {
   width: 44px;
 }
@@ -301,6 +395,7 @@ nav a,
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
+  min-width: 0;
 }
 
 .eyebrow {
@@ -326,10 +421,11 @@ h1 {
   line-height: 1.25;
 }
 
-:lang(en) h1 {
-  letter-spacing: -0.042em;
-  line-height: 1.09;
-  font-size: clamp(37px, 3.5vw, 52px);
+:is(:lang(en), :lang(de), :lang(fr), :lang(es), :lang(pt), :lang(ru)) h1 {
+  letter-spacing: -0.035em;
+  line-height: 1.12;
+  font-size: clamp(34px, 3.3vw, 50px);
+  hyphens: auto;
 }
 
 h1 span {
@@ -499,8 +595,10 @@ h1 span {
   font-weight: 400;
 }
 
-button.task:hover {
-  color: var(--blueText);
+@media (hover: hover) {
+  button.task:hover {
+    color: var(--blueText);
+  }
 }
 
 .box {
@@ -674,6 +772,7 @@ button.task:hover {
   gap: 4px;
   font-size: 15px;
   font-weight: 500;
+  min-width: 0;
 }
 
 :is(.facts, .cards, .setup) > * + * {
@@ -693,6 +792,10 @@ button.task:hover {
   border-bottom: 1px solid var(--rule);
 }
 
+.secHead > * {
+  min-width: 0;
+}
+
 .secHead p {
   color: var(--muted);
   font-size: 17px;
@@ -703,11 +806,12 @@ button.task:hover {
 .cards > div,
 .setup > div {
   padding: var(--pad);
+  min-width: 0;
 }
 
 .cards p,
 .setup p,
-details p {
+#faq details p {
   margin-top: 12px;
   line-height: 1.65;
 }
@@ -740,6 +844,10 @@ details p {
   grid-template-columns: 1fr 1fr;
   gap: 26px;
   align-items: start;
+}
+
+.setup .last > * {
+  min-width: 0;
 }
 
 .block {
@@ -831,16 +939,16 @@ pre {
   color: var(--blueText);
 }
 
-details {
+#faq details {
   padding: 0 var(--pad);
   border-bottom: 1px solid var(--line);
 }
 
-details:last-child {
+#faq details:last-child {
   border: 0;
 }
 
-summary {
+#faq summary {
   padding: 18px 0;
   min-height: 44px;
   list-style: none;
@@ -852,23 +960,50 @@ summary {
   font-weight: 500;
 }
 
-summary::-webkit-details-marker {
-  display: none;
-}
-
-summary:after {
+#faq summary:after {
   content: "+";
   font: 20px var(--mono);
   flex-shrink: 0;
 }
 
-details[open] > summary:after {
+#faq details[open] > summary:after {
   content: "−";
 }
 
-details p {
+#faq details p {
   margin: 0 0 20px;
   max-width: 82ch;
+}
+
+.notFound {
+  padding: clamp(44px, 6vw, 84px) var(--pad);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.notFound h1 {
+  margin: 0;
+}
+
+.notFound .lead {
+  max-width: 46ch;
+}
+
+.notFoundLangs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 20px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  width: 100%;
+}
+
+.notFoundLangs .button {
+  font-size: 14px;
+  padding: 8px 14px;
 }
 
 .foot {
@@ -1039,12 +1174,22 @@ details p {
     min-width: 44px;
   }
 
+  .langMenu {
+    position: static;
+  }
+
+  .langList {
+    right: 8px;
+    top: calc(100% + 2px);
+    width: min(260px, calc(100vw - 24px));
+  }
+
   .intro {
     padding: 24px var(--pad) 21px;
   }
 
   h1,
-  :lang(en) h1 {
+  :is(:lang(en), :lang(de), :lang(fr), :lang(es), :lang(pt), :lang(ru)) h1 {
     font-size: 32px;
     line-height: 1.2;
     margin: 14px 0 12px;
@@ -1187,8 +1332,12 @@ details p {
     display: none;
   }
 
+  .langMenu > summary {
+    padding: 0 6px;
+  }
+
   h1,
-  :lang(en) h1 {
+  :is(:lang(en), :lang(de), :lang(fr), :lang(es), :lang(pt), :lang(ru)) h1 {
     font-size: 28px;
   }
 
@@ -1214,11 +1363,27 @@ details p {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 @media (forced-colors: active) {
   .track,
   .box,
   button,
-  .button {
+  .button,
+  .langList,
+  .langOption[aria-current="page"] {
     border: 1px solid ButtonText;
   }
 
