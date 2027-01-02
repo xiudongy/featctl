@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { pathToFileURL } from "node:url";
+
 import { SITE_DIR, buildSite, renderHeaders } from "../scripts/build.mjs";
 import {
   FORBIDDEN_PAID_BINDINGS,
@@ -12,6 +14,8 @@ import {
   PROD_HOST,
   RELEASE_TARGETS,
   buildRollbackCommand,
+  buildVerifyEnv,
+  defaultExec,
   extractLatestVersionId,
   isWorkerNotFoundError,
   parseJsonc,
@@ -184,6 +188,11 @@ test("validateWranglerConfig rejects misconfigured preview and production config
       cfg: { ...basePreview, $schema: "./node_modules/wrangler/config-schema.json" },
       re: /node_modules/,
     },
+    {
+      label: "preview with nested env",
+      cfg: { ...basePreview, env: { sneak: { routes: [{ pattern: PROD_HOST, custom_domain: true }] } } },
+      re: /nested "env" overrides are not allowed/,
+    },
   ];
   for (const tc of previewCases) {
     assert.throws(
@@ -224,6 +233,11 @@ test("validateWranglerConfig rejects misconfigured preview and production config
       label: "prod with legacy route key",
       cfg: { ...baseProd, route: PROD_HOST },
       re: /legacy "route"/,
+    },
+    {
+      label: "prod with nested env",
+      cfg: { ...baseProd, env: { staging: { workers_dev: true } } },
+      re: /nested "env" overrides are not allowed/,
     },
     {
       label: "prod with main entrypoint",
@@ -545,7 +559,7 @@ test("runRelease dry-run makes zero wrangler calls and --execute runs deployment
         siteDir: tempSiteDir,
         repoRoot,
         exec: (cmd, args, opts) => {
-          execProdCalls.push({ cmd, args, cwd: opts.cwd });
+          execProdCalls.push({ cmd, args, cwd: opts.cwd, capture: opts.capture });
           if (args.includes("deployments")) {
             return "Version ID: prev-abc-1\nVersion ID: prev-abc-2\n";
           }
@@ -571,6 +585,11 @@ test("runRelease dry-run makes zero wrangler calls and --execute runs deployment
         ["npx", "wrangler", "deployments", "list", "--config", "wrangler.jsonc"],
         ["npx", "wrangler", "deploy", "--config", "wrangler.jsonc"],
       ]
+    );
+    assert.deepEqual(
+      execProdCalls.map((c) => c.capture),
+      [true, false],
+      "deployments list must capture output while deploy inherits terminal stdio"
     );
     assert.ok(prodLogs.some((line) => line.includes("npx wrangler rollback prev-abc-2 --config wrangler.jsonc")));
 
@@ -653,6 +672,10 @@ test("runRelease dry-run makes zero wrangler calls and --execute runs deployment
     );
     assert.equal(firstLaunchCalls.length, 2);
     assert.equal(isWorkerNotFoundError(new Error("code 10007")), true);
+    assert.equal(isWorkerNotFoundError(new Error("Worker featctl-site does not exist")), true);
+    assert.equal(isWorkerNotFoundError(new Error("Script does not exist")), true);
+    assert.equal(isWorkerNotFoundError(new Error("Zone xiaoxiaodong.ai does not exist")), false);
+    assert.equal(isWorkerNotFoundError(new Error("Account does not exist")), false);
     assert.equal(isWorkerNotFoundError(new Error("ECONNRESET network timeout")), false);
   } finally {
     fs.rmSync(tempSiteDir, { recursive: true, force: true });
@@ -662,28 +685,194 @@ test("runRelease dry-run makes zero wrangler calls and --execute runs deployment
   const rollbackExec = runRelease(
     { target: "prod", mode: "rollback", dryRun: false, versionId: "ver-999" },
     {
-      exec: (cmd, args) => rollbackCalls.push([cmd, ...args]),
+      exec: (cmd, args, opts) => rollbackCalls.push({ argv: [cmd, ...args], capture: opts.capture }),
       log: () => {},
     }
   );
   assert.equal(rollbackExec.ok, true);
   assert.equal(rollbackExec.executed, true);
   assert.deepEqual(rollbackCalls, [
-    ["npx", "wrangler", "rollback", "ver-999", "--config", "wrangler.jsonc"],
+    { argv: ["npx", "wrangler", "rollback", "ver-999", "--config", "wrangler.jsonc"], capture: false },
   ]);
 
   const rollbackLatestCalls = [];
   const rollbackLatest = runRelease(
     { target: "preview", mode: "rollback", dryRun: false },
     {
-      exec: (cmd, args) => rollbackLatestCalls.push([cmd, ...args]),
+      exec: (cmd, args, opts) => rollbackLatestCalls.push({ argv: [cmd, ...args], capture: opts.capture }),
       log: () => {},
     }
   );
   assert.equal(rollbackLatest.ok, true);
   assert.deepEqual(rollbackLatestCalls, [
-    ["npx", "wrangler", "rollback", "--config", "wrangler.preview.jsonc"],
+    { argv: ["npx", "wrangler", "rollback", "--config", "wrangler.preview.jsonc"], capture: false },
   ]);
+});
+
+test("defaultExec ignores stdin when capturing queries and inherits stdout/stderr for mutations", () => {
+  const captured = defaultExec(
+    process.execPath,
+    [
+      "-e",
+      "const fs = require('node:fs'); const stdinText = fs.readFileSync(0, 'utf8'); console.log('CAPTURED:' + stdinText.length);",
+    ],
+    { cwd: SITE_DIR, capture: true }
+  );
+  assert.equal(captured.trim(), "CAPTURED:0");
+
+  const releaseUrl = pathToFileURL(RELEASE_SCRIPT).href;
+  const inheritRun = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { defaultExec } from ${JSON.stringify(releaseUrl)};
+       const ret = defaultExec(process.execPath, ["-e", "console.log('DEPLOY_URL_VISIBLE'); console.error('ROLLBACK_PROMPT_VISIBLE');"], { cwd: process.cwd(), capture: false });
+       if (ret !== "") process.exit(2);`,
+    ],
+    { cwd: SITE_DIR, encoding: "utf8" }
+  );
+  assert.equal(inheritRun.status, 0, inheritRun.stderr);
+  assert.match(inheritRun.stdout, /DEPLOY_URL_VISIBLE/);
+  assert.match(inheritRun.stderr, /ROLLBACK_PROMPT_VISIBLE/);
+});
+
+test("runSiteVerify strips SITE_ORIGIN, SITE_ENV, and PREVIEW so dry-runs without --no-verify keep dist clean", () => {
+  const sourceEnv = {
+    PATH: process.env.PATH,
+    SITE_ORIGIN: "https://custom-preview.workers.dev",
+    SITE_ENV: "preview",
+    PREVIEW: "1",
+    KEEP_ME: "yes",
+  };
+  const cleaned = buildVerifyEnv(sourceEnv);
+  assert.equal(cleaned.SITE_ORIGIN, undefined);
+  assert.equal(cleaned.SITE_ENV, undefined);
+  assert.equal(cleaned.PREVIEW, undefined);
+  assert.equal(cleaned.KEEP_ME, "yes");
+  assert.equal(sourceEnv.SITE_ORIGIN, "https://custom-preview.workers.dev");
+
+  const tempSiteDir = fs.mkdtempSync(path.join(os.tmpdir(), "featctl-env-verify-"));
+  const repoRoot = path.resolve(SITE_DIR, "..");
+  const buildUrl = pathToFileURL(path.join(SITE_DIR, "scripts", "build.mjs")).href;
+  const checkUrl = pathToFileURL(path.join(SITE_DIR, "scripts", "check.mjs")).href;
+  const releaseUrl = pathToFileURL(RELEASE_SCRIPT).href;
+  const seoTestPath = path.join(SITE_DIR, "test", "locales-seo.test.mjs");
+
+  try {
+    fs.copyFileSync(
+      path.join(SITE_DIR, "wrangler.preview.jsonc"),
+      path.join(tempSiteDir, "wrangler.preview.jsonc")
+    );
+    fs.copyFileSync(path.join(SITE_DIR, "wrangler.jsonc"), path.join(tempSiteDir, "wrangler.jsonc"));
+    fs.writeFileSync(
+      path.join(tempSiteDir, "verify-runner.mjs"),
+      `import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { buildSite } from ${JSON.stringify(buildUrl)};
+import { runChecks } from ${JSON.stringify(checkUrl)};
+
+if (process.env.SITE_ORIGIN || process.env.SITE_ENV || process.env.PREVIEW) {
+  console.error("Leaked release env into verify:", process.env.SITE_ORIGIN, process.env.SITE_ENV, process.env.PREVIEW);
+  process.exit(1);
+}
+const outDir = path.join(process.cwd(), "dist");
+buildSite({ outDir });
+runChecks({ distDir: outDir, repoRoot: ${JSON.stringify(repoRoot)} });
+execFileSync(process.execPath, ["--test", ${JSON.stringify(seoTestPath)}], {
+  cwd: ${JSON.stringify(SITE_DIR)},
+  stdio: "inherit",
+});
+`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(tempSiteDir, "package.json"),
+      JSON.stringify({
+        name: "featctl-verify-fixture",
+        private: true,
+        type: "module",
+        scripts: { verify: "node verify-runner.mjs" },
+      }),
+      "utf8"
+    );
+
+    const cases = [
+      {
+        label: "preview dry-run with SITE_ORIGIN",
+        argv: ["--target", "preview", "--dry-run"],
+        extraEnv: { SITE_ORIGIN: "https://custom-preview.workers.dev" },
+        expectedOrigin: "https://custom-preview.workers.dev",
+      },
+      {
+        label: "preview dry-run with SITE_ORIGIN + SITE_ENV=preview + PREVIEW=1",
+        argv: ["--target", "preview", "--dry-run"],
+        extraEnv: {
+          SITE_ORIGIN: "https://custom-preview.workers.dev",
+          SITE_ENV: "preview",
+          PREVIEW: "1",
+        },
+        expectedOrigin: "https://custom-preview.workers.dev",
+      },
+      {
+        label: "prod dry-run with SITE_ENV=preview + PREVIEW=1",
+        argv: ["--target", "prod", "--dry-run"],
+        extraEnv: { SITE_ENV: "preview", PREVIEW: "1" },
+        expectedOrigin: `https://${PROD_HOST}`,
+      },
+      {
+        label: "prod dry-run with explicit --origin overriding polluted SITE_ORIGIN",
+        argv: ["--target", "prod", "--origin", `https://${PROD_HOST}`, "--dry-run"],
+        extraEnv: {
+          SITE_ORIGIN: "https://custom-preview.workers.dev",
+          SITE_ENV: "preview",
+          PREVIEW: "1",
+        },
+        expectedOrigin: `https://${PROD_HOST}`,
+      },
+    ];
+
+    for (const tc of cases) {
+      const childEnv = { ...process.env };
+      delete childEnv.SITE_ORIGIN;
+      delete childEnv.SITE_ENV;
+      delete childEnv.PREVIEW;
+      Object.assign(childEnv, tc.extraEnv);
+
+      const res = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { parseReleaseArgs, runRelease } from ${JSON.stringify(releaseUrl)};
+           const parsed = parseReleaseArgs(${JSON.stringify(tc.argv)}, process.env);
+           if (parsed.skipVerify) process.exit(3);
+           runRelease(parsed, { siteDir: ${JSON.stringify(tempSiteDir)}, repoRoot: ${JSON.stringify(repoRoot)} });`,
+        ],
+        { cwd: tempSiteDir, encoding: "utf8", env: childEnv }
+      );
+      assert.equal(res.status, 0, `${tc.label} failed:\n${res.stderr}\n${res.stdout}`);
+      assert.match(res.stdout, /\[DRY-RUN\]/);
+      assert.ok(
+        res.stdout.includes(`origin: ${tc.expectedOrigin}`),
+        `${tc.label}: expected origin ${tc.expectedOrigin} in stdout:\n${res.stdout}`
+      );
+
+      const robots = fs.readFileSync(path.join(tempSiteDir, "dist", "robots.txt"), "utf8");
+      const headers = fs.readFileSync(path.join(tempSiteDir, "dist", "_headers"), "utf8");
+      const indexHtml = fs.readFileSync(path.join(tempSiteDir, "dist", "index.html"), "utf8");
+      assert.equal(/Disallow:\s*\//i.test(robots), false, `${tc.label}: dist/robots.txt polluted with Disallow`);
+      assert.equal(/noindex/i.test(headers), false, `${tc.label}: dist/_headers polluted with noindex`);
+      assert.equal(/noindex/i.test(indexHtml), false, `${tc.label}: dist/index.html polluted with noindex`);
+      assert.equal(
+        robots.includes("custom-preview.workers.dev") || indexHtml.includes("custom-preview.workers.dev"),
+        false,
+        `${tc.label}: dist polluted with custom-preview.workers.dev`
+      );
+    }
+  } finally {
+    fs.rmSync(tempSiteDir, { recursive: true, force: true });
+  }
 });
 
 test("runSiteVerify executes real npm run verify and surfaces failure details", () => {

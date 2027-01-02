@@ -395,6 +395,9 @@ export function validateWranglerConfig(target, config, label = "") {
   if (Object.hasOwn(config, "route") && config.route !== undefined) {
     errors.push('legacy "route" field is not allowed');
   }
+  if (Object.hasOwn(config, "env") && config.env !== undefined) {
+    errors.push('nested "env" overrides are not allowed; use separate config files');
+  }
 
   if (spec.target === "preview") {
     if (config.workers_dev !== true) {
@@ -726,29 +729,45 @@ export function extractLatestVersionId(output) {
   return null;
 }
 
-function defaultExec(cmd, args, { cwd }) {
-  return execFileSync(cmd, args, {
+export function defaultExec(cmd, args, { cwd, capture = false } = {}) {
+  if (capture) {
+    return execFileSync(cmd, args, {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  }
+  execFileSync(cmd, args, {
     cwd,
-    encoding: "utf8",
-    stdio: ["inherit", "pipe", "pipe"],
+    stdio: "inherit",
   });
+  return "";
 }
 
 export function isWorkerNotFoundError(err) {
   const detail = [err?.message, err?.stderr, err?.stdout]
     .filter((part) => typeof part === "string" && part.trim() !== "")
     .join("\n");
-  return /\b10007\b|script not found|does not exist|could not find.*worker|no deployments found/i.test(
+  return /\b10007\b|script not found|(?:worker|script)\b[^\n]*does not exist|could not find.*worker|no deployments found/i.test(
     detail
   );
 }
 
-export function runSiteVerify({ siteDir = SITE_DIR } = {}) {
+export function buildVerifyEnv(env = process.env) {
+  const cleanEnv = { ...env };
+  delete cleanEnv.SITE_ORIGIN;
+  delete cleanEnv.SITE_ENV;
+  delete cleanEnv.PREVIEW;
+  return cleanEnv;
+}
+
+export function runSiteVerify({ siteDir = SITE_DIR, env = process.env } = {}) {
   try {
     execFileSync("npm", ["run", "verify"], {
       cwd: siteDir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
+      env: buildVerifyEnv(env),
     });
   } catch (err) {
     const detail = [err.stderr, err.stdout]
@@ -859,7 +878,7 @@ export function runRelease(options = {}, deps = {}) {
       rollbackArgs.push(rollbackTargetId);
     }
     rollbackArgs.push("--config", configArg);
-    exec("npx", rollbackArgs, { cwd: siteDir });
+    exec("npx", rollbackArgs, { cwd: siteDir, capture: false });
 
     log(`featctl release rollback [EXECUTED]`);
     log(`  target: ${spec.target} (worker: ${spec.expectedWorkerName})`);
@@ -973,6 +992,7 @@ export function runRelease(options = {}, deps = {}) {
   try {
     const out = exec("npx", ["wrangler", "deployments", "list", "--config", configArg], {
       cwd: siteDir,
+      capture: true,
     });
     if (typeof out === "string") {
       listedOutput = out;
@@ -989,7 +1009,7 @@ export function runRelease(options = {}, deps = {}) {
   const capturedVersion = previousVersion || extractLatestVersionId(listedOutput) || versionId || null;
   const finalRollbackCmd = buildRollbackCommand(configArg, capturedVersion);
 
-  exec("npx", ["wrangler", "deploy", "--config", configArg], { cwd: siteDir });
+  exec("npx", ["wrangler", "deploy", "--config", configArg], { cwd: siteDir, capture: false });
 
   const commands = {
     recordVersionsCmd,
