@@ -1,0 +1,127 @@
+{
+  "meta": {
+    "title": "featctl · Before AI builds it, agree on the test",
+    "description": "Agree on observable acceptance steps before your AI agent writes code, then let an independent checker test the committed diff."
+  },
+  "skip": "Skip to main content",
+  "nav": {
+    "label": "Primary navigation",
+    "preview": "Preview",
+    "how": "How it works",
+    "setup": "Setup",
+    "faq": "FAQ",
+    "mobileSetup": "Setup",
+    "github": "GitHub",
+    "langAria": "简中 · 切换到简体中文",
+    "themeLight": "Use light mode",
+    "themeDark": "Use dark mode",
+    "themeSwitchedLight": "Light mode enabled.",
+    "themeSwitchedDark": "Dark mode enabled."
+  },
+  "hero": {
+    "titleLine1": "Before AI builds it,",
+    "titleLine2": "agree on the test.",
+    "lead": "With featctl, you and your AI agent agree on what to try and what you should see. An independent checker can then test the committed code for cases the builder missed.",
+    "installCta": "Install featctl",
+    "docsCta": "Read the docs"
+  },
+  "preview": {
+    "title": "Acceptance preview · Static sample",
+    "listTitle": "Weekend trip",
+    "counter": "2 open",
+    "completedLabel": "Completed",
+    "openLabel": "Open",
+    "tasks": {
+      "tickets": "Book train tickets",
+      "map": "Download the map",
+      "booking": "Confirm the booking",
+      "bag": "Pack a bag"
+    },
+    "ruleLabel": "Agreed rule",
+    "ruleText": "Filter shows open tasks; finishing the last one drops the count to 0; turning it off restores all four.",
+    "stageLabel": "Designer · Builder · Checker",
+    "explain": "Record these three expectations in outcome.md and approve before coding. After commit, an independent checker tests the real diff against the contract before a Draft PR is opened.",
+    "cta": "Try it in your project",
+    "note": "Local rehearsal · No remote PR"
+  },
+  "factsBar": {
+    "worksWithLabel": "Works with",
+    "runsOnLabel": "Runs on",
+    "openSourceLabel": "Open source",
+    "openSourceValue": "CLI and Skill · MIT license"
+  },
+  "how": {
+    "title": "How do you know it works?",
+    "lead": "A working switch can hide a bug. When you finish the last task, does the counter agree with the list?",
+    "cards": {
+      "designer": {
+        "eyebrow": "01 / Designer",
+        "title": "You agree on the test",
+        "body": "Turn the filter on. Only open tasks should appear. Finish them all and the count should reach zero. Turn it off and all four tasks should return.",
+        "example": "The agent records the behavior and the test in outcome.md. A clickable mock helps when the interaction needs a decision."
+      },
+      "builder": {
+        "eyebrow": "02 / Builder",
+        "title": "Test the implementation",
+        "body": "Once you agree, the builder implements the change, tries the filter on the real page, runs project tests, saves screenshots and commits.",
+        "example": "A configured live preview can run a smoke test. Design approval still comes first."
+      },
+      "checker": {
+        "eyebrow": "03 / Checker",
+        "title": "An independent check",
+        "body": "The checker sees the commit and the agreed test without the builder's rationale. They finish the last task with the filter on and read the counter.",
+        "example": "This example declares Tier 2. A fix needs a new commit and a fresh check."
+      }
+    }
+  },
+  "setup": {
+    "title": "Try it in your project",
+    "lead": "Use local mode to rehearse without opening a remote PR. You will need uv, Python 3.12+, Git and Bash on macOS or Linux.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyManual": "Selected. Copy manually.",
+    "step1": {
+      "title": "Install the CLI",
+      "body": "This installs the default branch CLI from GitHub (current release v0.8.0, zero Python runtime dependencies).",
+      "copyAria": "Copy install command"
+    },
+    "step2": {
+      "title": "Initialize at the root of your Git repo",
+      "runtimeGroupLabel": "Choose your agent",
+      "copyAria": "Copy init command",
+      "skillPathLabel": "Installed Skill path:",
+      "preserveNote": "If .featctl.toml already exists, featctl init preserves it unless you pass --force. Check that forge.provider is local before the rehearsal.",
+      "noscriptHeading": "Commands for other runtimes:"
+    },
+    "step3": {
+      "title": "Give your agent the request",
+      "body": "Add your project's test commands to .featctl.toml. Review and commit the setup files, switch to a feature branch, then send this request to your agent.",
+      "copyAria": "Copy sample request",
+      "prompt": "Use /featctl TASK-7 to add a \"Show unfinished only\" switch to the task list. Use Tier 2 for this exercise. Show me the preview and the test plan. Wait for my approval before coding."
+    }
+  },
+  "faq": {
+    "title": "Common questions",
+    "lead": "This page is a static reference. It does not read your repo, run commands or open pull requests.",
+    "items": {
+      "mock": {
+        "q": "Does every request get a clickable mock?",
+        "a1": "No. Backend work can use text with sample inputs and outputs. When UI decisions need alignment, the agent can create a design-mock.html file. After you explicitly agree, the agent records that revision with featctl preview TASK-7 --stage design --approve."
+      },
+      "checker": {
+        "q": "When is an independent check required?",
+        "a1": "In v0.8.0, [checker].enforce defaults to false. Even so, any unresolved request_changes verdict on the current commit (including stale pack drift on the same HEAD) always blocks featctl ship at any risk tier. Without enforce = true, Tier 2/3 work or edits to protected_invariant_paths without an active approval emit warnings rather than hard blocking; set enforce = true under [checker] in .featctl.toml to require a passing independent approval on HEAD before every draft.",
+        "a2": "You can run the checker either via [checker].command inside a temporary read-only detached worktree at HEAD, or by running featctl check TASK-7 --pack and handing the pack to a fresh independent session that records its verdict with --result-file."
+      },
+      "merge": {
+        "q": "Does a passing check merge my code?",
+        "a1": "No. Run featctl bundle TASK-7 --explain on a clean commit to review ready_to_ship and blockers, then verify locally with featctl ship TASK-7 --dry-run. Remote publishing requires permission, origin, an authenticated gh or glab CLI, and a pushed verified branch. With forge.auto_merge = \"off\", featctl only opens Draft PRs and never auto-merges."
+      }
+    }
+  },
+  "footer": {
+    "source": "Source on GitHub ↗",
+    "top": "Back to top ↑"
+  },
+  "noscriptNotice": "JavaScript is disabled. All setup commands, Skill paths, FAQs and language links remain available without scripts."
+}
