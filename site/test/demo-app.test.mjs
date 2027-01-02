@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { initApp } from "../src/app.js";
+import { LANGS, getLang, home } from "../src/langs.js";
 import { renderPage } from "../src/template.js";
 import { SITE_DIR } from "../scripts/build.mjs";
 
@@ -78,6 +79,7 @@ function createFakeDom(docRef) {
       dataset,
       title: "",
       hidden: false,
+      open: false,
       focused: false,
       lastFocusOptions: null,
       scrollCalls: [],
@@ -203,6 +205,14 @@ function createFakeDom(docRef) {
         }
         return null;
       },
+      contains: (target) => {
+        let cur = target;
+        while (cur) {
+          if (cur === node) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      },
       querySelectorAll: (sel) => {
         const found = [];
         const walk = (parent) => {
@@ -258,12 +268,35 @@ function mountFixture({
   const docRef = { activeElement: null, focusLog: [] };
   const { makeNode } = createFakeDom(docRef);
 
-  const root = makeNode("html");
+  const langMeta = getLang(locale);
+  const root = makeNode("html", { attrs: { lang: langMeta.html } });
   const body = makeNode("body");
   root.appendChild(body);
 
-  const otherHref = locale === "zh" ? "/en/" : "/";
-  const langLink = makeNode("a", { id: "lang", className: "ghost", attrs: { href: otherHref } });
+  const langMenu = makeNode("details", { id: "langMenu", className: "langMenu" });
+  const langSummary = makeNode("summary", { className: "ghost", text: langMeta.shortName });
+  const langList = makeNode("ul", { className: "langList" });
+  const langLinksByCode = {};
+  for (const entry of LANGS) {
+    const li = makeNode("li");
+    const attrs = {
+      "data-lang-link": entry.code,
+      href: home(entry.code),
+      lang: entry.html,
+      hreflang: entry.html,
+    };
+    if (entry.code === locale) {
+      attrs["aria-current"] = "page";
+    }
+    const a = makeNode("a", { className: "langOption", attrs, text: entry.name });
+    langLinksByCode[entry.code] = a;
+    li.appendChild(a);
+    langList.appendChild(li);
+  }
+  langMenu.appendChild(langSummary);
+  langMenu.appendChild(langList);
+  const otherCode = locale === "zh" ? "en" : "zh";
+  const langLink = langLinksByCode[otherCode];
   const themeUse = makeNode("use", { attrs: { href: "#moon" }, ns: "http://www.w3.org/2000/svg" });
   const themeSvg = makeNode("svg", { ns: "http://www.w3.org/2000/svg" });
   themeSvg.appendChild(themeUse);
@@ -373,13 +406,14 @@ function mountFixture({
     text: extractDemoCopyJson(locale),
   });
 
-  body.appendChild(langLink);
+  body.appendChild(langMenu);
   body.appendChild(themeBtn);
   body.appendChild(preview);
   body.appendChild(setupSection);
   body.appendChild(live);
   body.appendChild(demoCopy);
 
+  const docListeners = new Map();
   const doc = {
     documentElement: root,
     get activeElement() {
@@ -387,6 +421,11 @@ function mountFixture({
     },
     set activeElement(v) {
       docRef.activeElement = v;
+    },
+    addEventListener: (type, fn) => {
+      const list = docListeners.get(type) || [];
+      list.push(fn);
+      docListeners.set(type, list);
     },
     createElement: (tag) => makeNode(tag),
     createElementNS: (ns, tag) => makeNode(tag, { ns }),
@@ -457,7 +496,9 @@ function mountFixture({
     root,
     preview,
     live,
+    langMenu,
     langLink,
+    langLinksByCode,
     themeBtn,
     rtClaude,
     initCode,

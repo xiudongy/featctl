@@ -72,8 +72,8 @@ test("getRuntime and initCommand validate inputs strictly", () => {
   }
 });
 
-test("langs registry resolves zh and en routes and rejects unknown codes", () => {
-  assert.equal(LANGS.length, 2);
+test("langs registry resolves routes and rejects unknown codes", () => {
+  assert.equal(LANGS.length, 10);
   assert.ok(Object.isFrozen(LANGS));
   assert.ok(Object.isFrozen(LANG_BY_CODE));
 
@@ -82,23 +82,25 @@ test("langs registry resolves zh and en routes and rejects unknown codes", () =>
   assert.equal(home("zh"), "/");
   assert.equal(home("en"), "/en/");
 
-  for (const badLang of ["", "fr", "zh-CN", "__proto__", null]) {
+  for (const badLang of ["", "it", "xx", "zh-CN", "__proto__", null]) {
     assert.throws(() => getLang(badLang), RangeError);
     assert.throws(() => home(badLang), RangeError);
   }
 });
 
-test("en.json and zh.json have identical recursive keys and clean v0.8.0 copy", () => {
+test("all 10 locale content files have identical recursive keys and clean v0.8.0 copy", () => {
   const enCopy = JSON.parse(fs.readFileSync(path.join(SITE_DIR, "content", "en.json"), "utf8"));
-  const zhCopy = JSON.parse(fs.readFileSync(path.join(SITE_DIR, "content", "zh.json"), "utf8"));
-  validateContentParity(enCopy, zhCopy);
+  for (const lang of LANGS) {
+    const copy = JSON.parse(
+      fs.readFileSync(path.join(SITE_DIR, "content", `${lang.code}.json`), "utf8")
+    );
+    validateContentParity(enCopy, copy, "", lang.code);
 
-  const enRaw = JSON.stringify(enCopy);
-  const zhRaw = JSON.stringify(zhCopy);
-  assert.equal(/\bv?0\.6\.0\b/.test(enRaw), false);
-  assert.equal(/\bv?0\.6\.0\b/.test(zhRaw), false);
-  assert.equal(enRaw.includes("\u2014"), false);
-  assert.equal(zhRaw.includes("\u2014"), false);
+    const raw = JSON.stringify(copy);
+    assert.equal(/\bv?0\.6\.0\b/.test(raw), false, `${lang.code}.json must not contain v0.6.0`);
+    assert.ok(raw.includes(`v${VERSION}`), `${lang.code}.json must mention v${VERSION}`);
+    assert.equal(raw.includes("\u2014"), false, `${lang.code}.json must not contain em dash`);
+  }
 });
 
 test("facts.js matches repository source-of-truth files", () => {

@@ -14,6 +14,7 @@ import {
   VERSION,
   initCommand,
 } from "../src/facts.js";
+import { LANGS, home } from "../src/langs.js";
 import { escapeHtml } from "../src/template.js";
 import { initApp } from "../src/app.js";
 import { buildSite, validateContentParity } from "../scripts/build.mjs";
@@ -50,8 +51,8 @@ test("built site passes full check suite and stays under 80 KiB gzip-9 budget", 
 
 test("rendered zh and en HTML pages meet structural, no-JS, and zero-dead-button rules", () => {
   const pages = [
-    { file: "index.html", htmlLang: "zh-CN", otherHref: "/en/", otherLang: "en", docsUrl: DOCS_URLS.zh },
-    { file: "en/index.html", htmlLang: "en", otherHref: "/", otherLang: "zh-CN", docsUrl: DOCS_URLS.en },
+    { code: "zh", file: "index.html", htmlLang: "zh-CN", docsUrl: DOCS_URLS.zh },
+    { code: "en", file: "en/index.html", htmlLang: "en", docsUrl: DOCS_URLS.en },
   ];
 
   for (const page of pages) {
@@ -62,9 +63,14 @@ test("rendered zh and en HTML pages meet structural, no-JS, and zero-dead-button
     assert.ok(html.includes(`featctl v${VERSION}`));
     assert.ok(html.includes(`href="${page.docsUrl}"`));
     assert.ok(html.includes(`href="${REPO_URL}"`));
-    assert.ok(
-      html.includes(`id="lang" class="ghost" href="${page.otherHref}" lang="${page.otherLang}" hreflang="${page.otherLang}"`)
-    );
+    assert.ok(html.includes('<details id="langMenu" class="langMenu">'));
+    for (const entry of LANGS) {
+      const expectedAttr = `data-lang-link="${entry.code}" href="${home(entry.code)}" lang="${entry.html}" hreflang="${entry.html}"${entry.code === page.code ? ' aria-current="page"' : ""}`;
+      assert.ok(
+        html.includes(expectedAttr),
+        `${page.file} missing language menu link for ${entry.code}`
+      );
+    }
     assert.ok(html.includes("<noscript><style>.js-only{display:none!important}</style></noscript>"));
     assert.ok(html.includes(INSTALL_COMMAND));
 
