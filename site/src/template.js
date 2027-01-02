@@ -1,3 +1,4 @@
+import { DEMO_TASKS, createInitialState, remainingCount } from "./demo.js";
 import {
   DEFAULT_FORGE,
   DEFAULT_RUNTIME,
@@ -13,13 +14,6 @@ import {
 } from "./facts.js";
 import { getLang, home } from "./langs.js";
 
-const PREVIEW_ITEMS = Object.freeze([
-  { key: "tickets", done: true },
-  { key: "map", done: false },
-  { key: "booking", done: true },
-  { key: "bag", done: false },
-]);
-
 const HOW_ORDER = Object.freeze(["designer", "builder", "checker"]);
 const FAQ_ORDER = Object.freeze(["mock", "checker", "merge"]);
 
@@ -32,14 +26,21 @@ export function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
+export function safeJson(value) {
+  return JSON.stringify(value)
+    .replaceAll("&", "\\u0026")
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e");
+}
+
 function renderPreviewTasks(copy) {
-  return PREVIEW_ITEMS.map(({ key, done }) => {
-    const label = escapeHtml(copy.preview.tasks[key]);
-    const status = escapeHtml(done ? copy.preview.completedLabel : copy.preview.openLabel);
-    const checkIcon = done
+  return DEMO_TASKS.map(({ id, defaultDone }) => {
+    const label = escapeHtml(copy.preview.tasks[id]);
+    const status = escapeHtml(defaultDone ? copy.preview.completedLabel : copy.preview.openLabel);
+    const checkIcon = defaultDone
       ? '<svg width="14" height="14" aria-hidden="true"><use href="#check"/></svg>'
       : "";
-    return `<li><div class="task${done ? " completed" : ""}"><span class="box" aria-hidden="true">${checkIcon}</span><span class="label">${label}</span><span class="sr">${status}</span></div></li>`;
+    return `<li><div class="task${defaultDone ? " completed" : ""}"><span class="box" aria-hidden="true">${checkIcon}</span><span class="label">${label}</span><span class="sr">${status}</span></div></li>`;
   }).join("");
 }
 
@@ -88,6 +89,7 @@ export function renderPage(copy, langInput, assetVersion) {
   const defaultInit = initCommand(DEFAULT_RUNTIME, DEFAULT_FORGE);
   const docsUrl = DOCS_URLS[lang.code];
   const versionParam = encodeURIComponent(String(assetVersion || "1"));
+  const initialRemaining = remainingCount(createInitialState());
 
   const worksWithValue = [
     RUNTIME_BY_ID.claude.label,
@@ -108,12 +110,14 @@ export function renderPage(copy, langInput, assetVersion) {
 <script>try{var t=localStorage.getItem("featctl-theme");if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme:dark)").matches))document.documentElement.classList.add("dark")}catch{}</script>
 <noscript><style>.js-only{display:none!important}</style></noscript>
 <link rel="stylesheet" href="/site.css?v=${versionParam}">
+<link rel="modulepreload" href="/demo.js?v=${versionParam}">
 <script type="module" src="/app.js?v=${versionParam}"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
 <defs>
  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+ <symbol id="again" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></symbol>
  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="1.4"/><path d="M15 5V3H4v13h1"/></symbol>
  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" stroke-width="2.3"/></symbol>
  <symbol id="list" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v5m8-5v5M3 10h18M8 15h3"/></symbol>
@@ -142,20 +146,20 @@ export function renderPage(copy, langInput, assetVersion) {
    <p class="lead">${escapeHtml(copy.hero.lead)}</p>
    <div class="flex"><a href="#setup" class="button"><span>${escapeHtml(copy.hero.installCta)}</span><svg width="16" height="16" aria-hidden="true" style="transform:rotate(90deg)"><use href="#arrow"/></svg></a><a class="link" id="docs" href="${escapeHtml(docsUrl)}" target="_blank" rel="noopener noreferrer"><span>${escapeHtml(copy.hero.docsCta)}</span><svg width="15" height="15" aria-hidden="true"><use href="#external"/></svg></a></div>
   </div>
-  <section id="preview" class="lab" aria-labelledby="previewTitle">
-   <div class="labTop flex between"><h2 id="previewTitle" class="small">${escapeHtml(copy.preview.title)}</h2><span class="mono badge" translate="no">v${escapeHtml(VERSION)}</span></div>
-   <ol class="progress" aria-hidden="true"><li class="on"></li><li class="on"></li><li class="on"></li><li></li><li></li><li></li></ol>
+  <section id="preview" class="lab" tabindex="-1" aria-labelledby="previewTitle" data-state="active">
+   <div class="labTop flex between"><h2 id="previewTitle" class="small">${escapeHtml(copy.preview.title)}</h2><span id="previewBadge" class="mono badge" translate="no">v${escapeHtml(VERSION)}</span></div>
+   <ol class="progress" aria-hidden="true"><li class="on"></li><li></li><li></li><li></li><li></li><li></li></ol>
    <div class="canvas">
     <div class="board">
-     <div class="listHead flex between"><h3><svg width="20" height="20" aria-hidden="true"><use href="#list"/></svg><span>${escapeHtml(copy.preview.listTitle)}</span></h3><span class="count">${escapeHtml(copy.preview.counter)}</span></div>
-     <ul class="tasks">${renderPreviewTasks(copy)}</ul>
-     <div class="filt"><span class="ruleTag mono">${escapeHtml(copy.preview.ruleLabel)}</span><span class="ruleText">${escapeHtml(copy.preview.ruleText)}</span></div>
+     <div class="listHead flex between"><h3><svg width="20" height="20" aria-hidden="true"><use href="#list"/></svg><span>${escapeHtml(copy.preview.listTitle)}</span></h3><span id="counter" class="count">${escapeHtml(`${initialRemaining}${copy.preview.counterSuffix}`)}</span></div>
+     <ul class="tasks" id="tasks">${renderPreviewTasks(copy)}</ul>
+     <noscript><div class="filt filtRule"><span class="ruleTag mono">${escapeHtml(copy.preview.ruleLabel)}</span><span class="ruleText">${escapeHtml(copy.preview.ruleText)}</span></div></noscript>
     </div>
    </div>
    <div class="prompt">
-    <h3 class="stage"><span class="mono">01 / 03</span><span>${escapeHtml(copy.preview.stageLabel)}</span></h3>
-    <p id="explain">${escapeHtml(copy.preview.explain)}</p>
-    <div class="flex"><a class="button primary" href="#setup"><span>${escapeHtml(copy.preview.cta)}</span><svg width="17" height="17" aria-hidden="true"><use href="#arrow"/></svg></a><span class="small" id="note">${escapeHtml(copy.preview.note)}</span></div>
+    <h3 class="stage"><span class="mono" id="num">01 / 06</span><span id="step">${escapeHtml(copy.preview.phases.request.title)}</span></h3>
+    <p id="explain">${escapeHtml(copy.preview.phases.request.explain)}</p>
+    <div class="flex" id="demoActions"><a class="button primary" id="demoCtaLink" href="#setup"><span>${escapeHtml(copy.preview.noscriptCta)}</span><svg width="17" height="17" aria-hidden="true"><use href="#arrow"/></svg></a><span class="small" id="note">${escapeHtml(copy.preview.noscriptNote)}</span></div>
    </div>
   </section>
  </div></div>
@@ -201,6 +205,7 @@ export function renderPage(copy, langInput, assetVersion) {
 <footer class="band"><div class="wrap flex between foot"><span class="mono" translate="no">${escapeHtml(footerMeta)}</span><a href="${escapeHtml(REPO_URL)}" target="_blank" rel="noopener noreferrer">${escapeHtml(copy.footer.source)}</a><a href="#top" class="link">${escapeHtml(copy.footer.top)}</a></div></footer>
 <div id="live" role="status" aria-live="polite" class="sr"></div>
 <noscript><div class="noscriptBar"><div class="wrap"><p class="small">${escapeHtml(copy.noscriptNotice)}</p></div></div></noscript>
+<script type="application/json" id="demo-copy">${safeJson(copy.preview)}</script>
 </body>
 </html>
 `;

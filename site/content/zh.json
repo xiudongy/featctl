@@ -6,7 +6,7 @@
   "skip": "跳到正文",
   "nav": {
     "label": "主导航",
-    "preview": "示例预览",
+    "preview": "试一试",
     "how": "怎么验收",
     "setup": "安装配置",
     "faq": "常见问题",
@@ -26,23 +26,75 @@
     "docsCta": "阅读文档"
   },
   "preview": {
-    "title": "验收示例 · 静态预览",
+    "title": "互动示例 · 本地模拟，不调用 AI",
+    "reset": "重来",
     "listTitle": "周末出行",
-    "counter": "2 项未完成",
+    "counterSuffix": " 项未完成",
+    "visibleSuffix": " 项可见",
     "completedLabel": "已完成",
     "openLabel": "未完成",
+    "emptyText": "没有未完成的任务",
+    "filterLabel": "只看未完成",
+    "viewsLabel": "切换设计",
+    "viewBefore": "改动前",
+    "viewPreview": "设计预览",
+    "backToDesign": "回到设计",
+    "ruleLabel": "验收规则",
+    "ruleText": "开启筛选只看未完成；勾完最后一项计数归零；关掉筛选四项都在。",
+    "noscriptCta": "在自己的项目里试试",
+    "noscriptNote": "启用 JavaScript 可体验 6 步交互演示",
     "tasks": {
       "tickets": "订好车票",
       "map": "下载离线地图",
       "booking": "确认住处",
       "bag": "收拾行李"
     },
-    "ruleLabel": "验收规则",
-    "ruleText": "开启筛选只看未完成；勾完最后一项计数归零；关掉筛选四项都在。",
-    "stageLabel": "Designer · Builder · Checker",
-    "explain": "开工前先在 outcome.md 写清这三条预期，确认后再编码；代码提交后，由独立检查者对照提交和条件核验，再汇总证据发草稿 PR。",
-    "cta": "在自己的项目里试试",
-    "note": "本地演练 · 不发远端 PR"
+    "phases": {
+      "request": {
+        "title": "提出需求",
+        "explain": "给任务列表加一个「只看未完成」开关。",
+        "cta": "提出需求，看预览",
+        "note": "也可以先勾选任务"
+      },
+      "design": {
+        "title": "核对设计",
+        "explain": "开关只隐藏已完成项。勾完最后一项，计数应为 0。关闭筛选，四项都得回来。",
+        "explainBefore": "改动前，已完成和未完成的任务混在一起。切回预览，试试只显示未完成的任务。",
+        "cta": "确认方案，查看实现",
+        "ctaTryFilter": "试开筛选",
+        "note": "按这三点验收",
+        "noteBefore": "回到设计预览试试",
+        "noteTryFilter": "也可以直接点开关"
+      },
+      "commitA": {
+        "title": "开发者已提交 A",
+        "explain": "你确认了方案。开发者实现并自测了开关，筛选能隐藏已完成项。还能漏掉什么？",
+        "explainCaught": "你找到了遗漏。没有未完成的任务了，计数却是 1。请独立检查者从原始四项再试一次。",
+        "cta": "请独立检查者验收",
+        "note": "原始四项 · Tier 2",
+        "noteCaught": "示例主动声明 Tier 2"
+      },
+      "checkA": {
+        "title": "提交 A 需要修改",
+        "explain": "检查者开着筛选勾完了最后一项。列表空了，计数却停在 1。预期是 0，草稿发布被拦下。",
+        "explainUnfiltered": "四项都已完成，计数仍是 1。检查者给出 request_changes，要求修正后再提交。",
+        "cta": "修正计数，提交 B",
+        "note": "request_changes"
+      },
+      "commitB": {
+        "title": "提交 B 等待复验",
+        "explain": "开发者修正了计数，补了回归测试，重新提交。A 的检查结论不能用在 B 上。",
+        "cta": "用同样的步骤复验",
+        "note": "原始四项已还原"
+      },
+      "checkB": {
+        "title": "提交 B 复验通过",
+        "explain": "最后一项勾完，计数归零。关闭筛选，四项都在。下一步还要汇总证据、检查草稿发布条件。",
+        "explainUnfiltered": "四项都在，未完成数是 0。这一项通过了。还要汇总证据并核对草稿发布条件。",
+        "cta": "再试一次",
+        "note": "未创建 PR"
+      }
+    }
   },
   "factsBar": {
     "worksWithLabel": "搭配使用",
@@ -102,7 +154,7 @@
   },
   "faq": {
     "title": "常见问题",
-    "lead": "本页为静态说明，不会读取你的仓库、运行本地命令或创建 PR。",
+    "lead": "演示只改这张示例清单。它不会读取你的仓库、运行本地命令或创建 PR。",
     "items": {
       "mock": {
         "q": "每个需求都有可点的预览吗？",
