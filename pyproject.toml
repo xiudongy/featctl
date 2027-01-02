@@ -32,7 +32,7 @@ dev = [
 featctl = "featctl.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/xiudongy/featctl"
+Homepage = "https://feat.xiaoxiaodong.ai"
 Repository = "https://github.com/xiudongy/featctl"
 
 [tool.hatch.build.targets.wheel]

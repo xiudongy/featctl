@@ -1,6 +1,6 @@
 # featctl
 
-[中文](README.zh-CN.md) · [Technical Design](docs/TECH-DESIGN.md)
+[Website](https://feat.xiaoxiaodong.ai/en/) · [中文](README.zh-CN.md) · [Technical Design](docs/TECH-DESIGN.md)
 
 **Guardrails for Claude Code, Codex, and Antigravity: agree on the goal first, build in isolation, get an independent review, and open a Draft PR with proof.**
 
@@ -109,6 +109,6 @@ Run `uv tool install --force git+https://github.com/xiudongy/featctl.git`, then 
 
 - Full configuration, gate rules, and architecture: [Technical Design](docs/TECH-DESIGN.md) and [Verification Guide](featctl/skill/references/verification.md).
 - Run tests locally: `python3 -m unittest discover -s tests -v`. See [Contributing](CONTRIBUTING.md) for guidelines.
-- Static website source for 10 locales and the Cloudflare release checklist live in [site/README.md](site/README.md). The public site URL will be linked here after launch.
+- Live website (10 locales): [feat.xiaoxiaodong.ai](https://feat.xiaoxiaodong.ai/en/) (source and Cloudflare release checklist in [site/README.md](site/README.md)).
 
 [MIT License](LICENSE)

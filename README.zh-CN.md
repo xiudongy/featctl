@@ -1,6 +1,6 @@
 # featctl
 
-[English](README.md) · [技术设计](docs/TECH-DESIGN.zh-CN.md)
+[官网](https://feat.xiaoxiaodong.ai/) · [English](README.md) · [技术设计](docs/TECH-DESIGN.zh-CN.md)
 
 **给 Claude Code、Codex 和 Antigravity 加上一套开发护栏：先对齐目标，再隔离写代码，换人独立挑刺，带着证据发 Draft PR。**
 
@@ -109,6 +109,6 @@ featctl init --runtime codex --forge github
 
 - 完整配置项、门禁规则与架构细节见[技术设计](docs/TECH-DESIGN.zh-CN.md)和[验证方法指南（英文）](featctl/skill/references/verification.md)。
 - 本地运行测试：`python3 -m unittest discover -s tests -v`，贡献规范见 [Contributing](CONTRIBUTING.md)。
-- 10 语言静态官网源码与 Cloudflare 发布清单见 [site/README.md](site/README.md)，公开网址将在上线验证后补充。
+- 10 语言官网：[feat.xiaoxiaodong.ai](https://feat.xiaoxiaodong.ai/)（静态站源码与 Cloudflare 发布清单见 [site/README.md](site/README.md)）。
 
 [MIT License](LICENSE)
