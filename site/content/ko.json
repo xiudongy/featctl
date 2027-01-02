@@ -1,0 +1,185 @@
+{
+  "meta": {
+    "title": "featctl · AI가 코드를 쓰기 전에, 테스트부터 합의하세요",
+    "description": "AI 에이전트가 코드를 작성하기 전에 확인 가능한 인수 단계를 합의하고, 독립 검사자가 커밋된 변경 사항을 테스트합니다."
+  },
+  "skip": "본문으로 건너뛰기",
+  "nav": {
+    "label": "기본 탐색",
+    "preview": "체험하기",
+    "how": "작동 방식",
+    "setup": "설치",
+    "faq": "자주 묻는 질문",
+    "mobileSetup": "설치",
+    "github": "GitHub",
+    "langAria": "언어 선택",
+    "themeLight": "라이트 모드 사용",
+    "themeDark": "다크 모드 사용",
+    "themeSwitchedLight": "라이트 모드가 켜졌습니다.",
+    "themeSwitchedDark": "다크 모드가 켜졌습니다."
+  },
+  "hero": {
+    "titleLine1": "AI가 구현하기 전에,",
+    "titleLine2": "테스트부터 합의하세요.",
+    "lead": "featctl을 사용하면 무엇을 시도하고 무엇이 보여야 하는지 AI 에이전트와 미리 합의할 수 있습니다. 커밋 뒤에는 독립 검사자가 구현자가 놓친 경우를 테스트합니다.",
+    "installCta": "featctl 설치",
+    "docsCta": "문서 보기"
+  },
+  "preview": {
+    "title": "인터랙티브 예시 · AI 호출 없음",
+    "reset": "초기화",
+    "listTitle": "주말 여행",
+    "counterSuffix": "개 남음",
+    "visibleSuffix": "개 표시",
+    "completedLabel": "완료",
+    "openLabel": "미완료",
+    "emptyText": "남은 할 일이 없습니다",
+    "filterLabel": "미완료만 보기",
+    "viewsLabel": "디자인 비교",
+    "viewBefore": "변경 전",
+    "viewPreview": "디자인 미리보기",
+    "backToDesign": "디자인으로 돌아가기",
+    "ruleLabel": "합의된 규칙",
+    "ruleText": "필터는 미완료 항목만 표시하고, 마지막 항목을 완료하면 개수가 0이 되며, 필터를 끄면 4개 모두 다시 나타납니다.",
+    "noscriptCta": "내 프로젝트에서 써보기",
+    "noscriptNote": "6단계 데모를 체험하려면 JavaScript를 활성화하세요",
+    "tasks": {
+      "tickets": "기차표 예매하기",
+      "map": "지도 다운로드하기",
+      "booking": "예약 확인하기",
+      "bag": "짐 싸기"
+    },
+    "phases": {
+      "request": {
+        "title": "요청 사항",
+        "explain": "이 목록에 \"미완료만 보기\" 스위치를 추가해 주세요.",
+        "cta": "미리보기 요청",
+        "note": "할 일을 체크해 보세요"
+      },
+      "design": {
+        "title": "디자인 확인",
+        "explain": "완료된 항목을 숨깁니다. 마지막 항목을 완료하면 개수는 0이어야 하고, 필터를 끄면 4개 항목이 모두 돌아와야 합니다.",
+        "explainBefore": "변경 전에는 4개 항목이 모두 함께 보입니다. 미리보기로 돌아가 필터를 시험해 보세요.",
+        "cta": "디자인 승인",
+        "ctaTryFilter": "필터 써보기",
+        "note": "세 가지 규칙을 확인하세요",
+        "noteBefore": "미리보기로 돌아가기",
+        "noteTryFilter": "스위치를 직접 눌러 보세요"
+      },
+      "commitA": {
+        "title": "구현자가 커밋 A를 올림",
+        "explain": "구현자는 승인된 디자인대로 구현하고 스위치를 테스트했습니다. 완료된 항목은 잘 숨겨집니다. 무엇을 놓쳤을까요?",
+        "explainCaught": "정확히 찾으셨습니다. 남은 할 일이 없는데 개수가 1로 남아 있습니다. 원래 4개 항목으로 검사자가 다시 테스트하게 해 보세요.",
+        "cta": "독립 검사 실행",
+        "note": "원래 4개 · Tier 2",
+        "noteCaught": "Tier 2로 선언됨"
+      },
+      "checkA": {
+        "title": "커밋 A는 수정이 필요함",
+        "explain": "검사자가 필터를 켠 채 마지막 항목을 완료했습니다. 목록은 비었지만 개수는 여전히 1입니다(기댓값 0). 드래프트 생성이 차단됩니다.",
+        "explainUnfiltered": "4개 모두 완료되었는데도 개수가 1로 표시됩니다. 검사자는 request_changes를 기록하고 수정을 요청했습니다.",
+        "cta": "수정 후 커밋 B 올리기",
+        "note": "request_changes"
+      },
+      "commitB": {
+        "title": "커밋 B는 새 검사가 필요함",
+        "explain": "구현자가 개수를 고치고 회귀 테스트를 추가해 다시 커밋했습니다. 커밋 A의 판정은 커밋 B에 적용되지 않습니다.",
+        "cta": "같은 검사 다시 실행",
+        "note": "같은 4개 항목"
+      },
+      "checkB": {
+        "title": "커밋 B가 검사를 통과함",
+        "explain": "개수가 0이 되고 필터를 끄면 4개 항목이 모두 돌아옵니다. 다음으로 증빙을 모으고 드래프트 생성이 허용되는지 확인합니다.",
+        "explainUnfiltered": "4개 항목이 모두 보이고 개수도 0입니다. 이 검사는 통과했습니다. 이어서 증빙 수집과 드래프트 허용 여부 확인이 진행됩니다.",
+        "cta": "다시 해보기",
+        "note": "PR은 생성되지 않음"
+      }
+    }
+  },
+  "factsBar": {
+    "worksWithLabel": "지원 도구",
+    "runsOnLabel": "실행 환경",
+    "openSourceLabel": "오픈 소스",
+    "openSourceValue": "CLI 및 Skill · MIT 라이선스"
+  },
+  "how": {
+    "title": "제대로 작동하는지 어떻게 아나요?",
+    "lead": "스위치가 잘 눌린다고 버그가 없는 것은 아닙니다. 마지막 할 일을 끝냈을 때 개수도 목록과 일치하나요?",
+    "cards": {
+      "designer": {
+        "eyebrow": "01 / Designer",
+        "title": "테스트를 먼저 합의",
+        "body": "필터를 켜면 미완료 항목만 보입니다. 모두 완료하면 개수가 0이 됩니다. 필터를 끄면 4개 항목이 모두 돌아옵니다.",
+        "example": "에이전트는 동작과 테스트를 outcome.md에 기록합니다. UI 상호작용 합의가 필요할 때는 클릭 가능한 목업을 쓸 수 있습니다."
+      },
+      "builder": {
+        "eyebrow": "02 / Builder",
+        "title": "구현을 직접 테스트",
+        "body": "합의가 끝나면 구현자가 코드를 작성하고, 실제 페이지에서 필터를 시험하며, 프로젝트 테스트를 실행하고 스크린샷을 저장한 뒤 커밋합니다.",
+        "example": "실시간 미리보기가 설정되어 있다면 스모크 테스트를 돌릴 수 있습니다. 그래도 디자인 승인이 먼저입니다."
+      },
+      "checker": {
+        "eyebrow": "03 / Checker",
+        "title": "독립적으로 검증",
+        "body": "검사자는 구현자의 설명 없이 커밋과 합의된 테스트만 봅니다. 필터를 켠 상태에서 마지막 항목을 완료하고 개수를 확인합니다.",
+        "example": "이 예시는 Tier 2를 선언합니다. 수정할 때마다 새 커밋과 새 검사가 필요합니다."
+      }
+    }
+  },
+  "setup": {
+    "title": "내 프로젝트에서 써보기",
+    "lead": "원격 PR을 열지 않고 로컬 모드로 리허설할 수 있습니다. macOS 또는 Linux에 uv, Python 3.12+, Git, Bash가 필요합니다.",
+    "copy": "복사",
+    "copied": "복사됨",
+    "copyManual": "선택되었습니다. 직접 복사하세요.",
+    "step1": {
+      "title": "CLI 설치",
+      "body": "GitHub 기본 브랜치에서 CLI를 설치합니다(현재 릴리스 v0.8.0, Python 런타임 의존성 0개).",
+      "copyAria": "설치 명령 복사"
+    },
+    "step2": {
+      "title": "Git 저장소 루트에서 초기화",
+      "runtimeGroupLabel": "에이전트 선택",
+      "copyAria": "초기화 명령 복사",
+      "skillPathLabel": "설치된 Skill 경로:",
+      "preserveNote": ".featctl.toml이 이미 있으면 --force를 넘기지 않는 한 featctl init이 기존 설정을 유지합니다. 리허설 전에 forge.provider가 local인지 확인하세요.",
+      "noscriptHeading": "다른 런타임용 명령:"
+    },
+    "step3": {
+      "title": "에이전트에게 요청 전달",
+      "body": "프로젝트의 테스트 명령을 .featctl.toml에 추가하세요. 초기 설정 파일을 검토하고 커밋한 뒤 기능 브랜치로 전환하고 아래 요청을 에이전트에 보내세요.",
+      "copyAria": "예시 요청 복사",
+      "prompt": "/featctl TASK-7을 사용해 할 일 목록에 \"미완료만 보기\" 스위치를 추가해 줘. 이 연습에서는 Tier 2를 사용해. 미리보기와 테스트 계획을 먼저 보여주고, 내가 승인한 뒤에 코딩을 시작해."
+    }
+  },
+  "faq": {
+    "title": "자주 묻는 질문",
+    "lead": "이 데모는 페이지 안의 예시 목록만 바꿉니다. 사용자의 저장소를 읽거나 명령을 실행하거나 PR을 열지 않습니다.",
+    "items": {
+      "mock": {
+        "q": "모든 요청마다 클릭 가능한 목업이 생기나요?",
+        "a1": "아니요. 백엔드 작업은 입출력 예시가 담긴 텍스트로 진행할 수 있습니다. UI 결정에 합의가 필요할 때 에이전트가 design-mock.html 파일을 만들 수 있으며, 사용자가 명시적으로 동의하면 featctl preview TASK-7 --stage design --approve로 해당 리비전을 기록합니다."
+      },
+      "checker": {
+        "q": "독립 검사는 언제 필요한가요?",
+        "a1": "v0.8.0에서 [checker].enforce의 기본값은 false입니다. 그럼에도 현재 커밋에 미해결 request_changes 판정(같은 HEAD의 오래된 체크 팩 드리프트 포함)이 있으면 위험 등급과 무관하게 항상 featctl ship이 차단됩니다. enforce = true가 없으면 유효한 승인 없는 Tier 2/3 작업이나 protected_invariant_paths 편집은 강제 차단 대신 경고를 출력합니다. 모든 드래프트 전에 현재 HEAD의 독립 승인 통과를 필수로 하려면 .featctl.toml의 [checker] 아래에 enforce = true를 설정하세요.",
+        "a2": "검사자는 HEAD 기준의 임시 읽기 전용 detached worktree 안에서 [checker].command로 실행하거나, featctl check TASK-7 --pack으로 팩을 만들어 새 독립 세션에 넘기고 --result-file로 판정을 기록하는 방식으로 실행할 수 있습니다."
+      },
+      "merge": {
+        "q": "검사를 통과하면 코드가 자동으로 머지되나요?",
+        "a1": "아니요. 깨끗한 커밋에서 featctl bundle TASK-7 --explain을 실행해 ready_to_ship과 blockers를 검토한 뒤 featctl ship TASK-7 --dry-run으로 로컬에서 검증하세요. 원격 게시에는 권한, origin, 인증된 gh 또는 glab CLI, 그리고 푸시된 검증 브랜치가 필요합니다. forge.auto_merge = \"off\"가 고정되어 있어 featctl은 Draft PR만 생성하며 절대 자동 머지하지 않습니다."
+      }
+    }
+  },
+  "footer": {
+    "source": "GitHub 소스 코드 ↗",
+    "top": "맨 위로 ↑"
+  },
+  "noscriptNotice": "JavaScript가 비활성화되어 있습니다. 모든 설치 명령, Skill 경로, 자주 묻는 질문, 언어 링크는 스크립트 없이도 이용할 수 있습니다.",
+  "notFound": {
+    "title": "페이지를 찾을 수 없습니다",
+    "lead": "이 주소는 featctl 사이트에 존재하지 않습니다. 홈으로 돌아가거나 아래에서 다른 언어를 선택하세요.",
+    "homeCta": "홈으로 돌아가기",
+    "languagesLabel": "지원 언어"
+  }
+}

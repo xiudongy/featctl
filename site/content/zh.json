@@ -12,7 +12,7 @@
     "faq": "常见问题",
     "mobileSetup": "安装",
     "github": "GitHub",
-    "langAria": "English · Switch to English",
+    "langAria": "选择语言",
     "themeLight": "切换浅色模式",
     "themeDark": "切换深色模式",
     "themeSwitchedLight": "已切换为浅色模式。",
@@ -175,5 +175,11 @@
     "source": "在 GitHub 查看源码 ↗",
     "top": "回到顶部 ↑"
   },
-  "noscriptNotice": "当前已禁用 JavaScript。所有安装命令、Skill 路径、常见问题和语言切换链接仍可直接使用。"
+  "noscriptNotice": "当前已禁用 JavaScript。所有安装命令、Skill 路径、常见问题和语言切换链接仍可直接使用。",
+  "notFound": {
+    "title": "找不到这个页面",
+    "lead": "featctl 官网上没有这个地址。你可以回到首页，或在下方切换到其他语言。",
+    "homeCta": "回到首页",
+    "languagesLabel": "全部语言"
+  }
 }

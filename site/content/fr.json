@@ -1,0 +1,185 @@
+{
+  "meta": {
+    "title": "featctl · Avant que l'IA ne code, accordez-vous sur le test",
+    "description": "Convenez d'étapes de validation observables avant que votre agent IA ne code, puis laissez un vérificateur indépendant tester le diff du commit."
+  },
+  "skip": "Aller au contenu principal",
+  "nav": {
+    "label": "Navigation principale",
+    "preview": "Essayer",
+    "how": "Fonctionnement",
+    "setup": "Installation",
+    "faq": "FAQ",
+    "mobileSetup": "Installer",
+    "github": "GitHub",
+    "langAria": "Choisir la langue",
+    "themeLight": "Passer en mode clair",
+    "themeDark": "Passer en mode sombre",
+    "themeSwitchedLight": "Mode clair activé.",
+    "themeSwitchedDark": "Mode sombre activé."
+  },
+  "hero": {
+    "titleLine1": "Avant que l'IA ne code,",
+    "titleLine2": "accordez-vous sur le test.",
+    "lead": "Avec featctl, vous et votre agent IA convenez de ce qu'il faut tester et du résultat attendu. Un vérificateur indépendant peut ensuite tester le code du commit sur les cas oubliés par le développeur.",
+    "installCta": "Installer featctl",
+    "docsCta": "Lire la documentation"
+  },
+  "preview": {
+    "title": "Exemple interactif · Sans IA",
+    "reset": "Réinitialiser",
+    "listTitle": "Voyage du week-end",
+    "counterSuffix": " à faire",
+    "visibleSuffix": " dans la liste",
+    "completedLabel": "Terminée",
+    "openLabel": "À faire",
+    "emptyText": "Aucune tâche à faire",
+    "filterLabel": "À faire uniquement",
+    "viewsLabel": "Comparer les versions",
+    "viewBefore": "Avant",
+    "viewPreview": "Aperçu du design",
+    "backToDesign": "Retour au design",
+    "ruleLabel": "Règle convenue",
+    "ruleText": "Le filtre n'affiche que les tâches à faire\u00a0; terminer la dernière met le compteur à 0\u00a0; le désactiver réaffiche les quatre.",
+    "noscriptCta": "Essayer dans votre projet",
+    "noscriptNote": "Activez JavaScript pour tester la démo en 6 étapes",
+    "tasks": {
+      "tickets": "Réserver les billets de train",
+      "map": "Télécharger la carte",
+      "booking": "Confirmer la réservation",
+      "bag": "Faire son sac"
+    },
+    "phases": {
+      "request": {
+        "title": "La demande",
+        "explain": "Ajoutez un interrupteur «\u00a0À faire uniquement\u00a0» à cette liste.",
+        "cta": "Demander un aperçu",
+        "note": "Essayez de cocher une tâche"
+      },
+      "design": {
+        "title": "Vérifier le design",
+        "explain": "Masquez les tâches terminées. Terminez la dernière et le compteur doit passer à 0. Désactivez le filtre et les quatre tâches doivent revenir.",
+        "explainBefore": "Avant le changement, les quatre tâches s'affichent ensemble. Revenez à l'aperçu pour essayer le filtre.",
+        "cta": "Valider le design",
+        "ctaTryFilter": "Essayer le filtre",
+        "note": "Vérifiez les trois règles",
+        "noteBefore": "Revenez à l'aperçu",
+        "noteTryFilter": "Ou utilisez l'interrupteur"
+      },
+      "commitA": {
+        "title": "Le développeur a créé le commit A",
+        "explain": "Le développeur a implémenté le design validé et testé l'interrupteur. Il masque bien les tâches terminées. Qu'a-t-il manqué\u00a0?",
+        "explainCaught": "Bien vu. Il ne reste aucune tâche à faire, pourtant le compteur affiche 1. Demandez au vérificateur de rejouer le test sur les quatre tâches initiales.",
+        "cta": "Lancer une vérification indépendante",
+        "note": "Liste initiale · Tier 2",
+        "noteCaught": "Déclaré en Tier 2"
+      },
+      "checkA": {
+        "title": "Le commit A doit être corrigé",
+        "explain": "Le vérificateur a terminé la dernière tâche avec le filtre actif. La liste est vide, mais le compteur affiche toujours 1. Attendu\u00a0: 0. Le brouillon est bloqué.",
+        "explainUnfiltered": "Les quatre tâches sont terminées, pourtant le compteur affiche 1. Le vérificateur a enregistré request_changes et demandé un correctif.",
+        "cta": "Corriger et créer le commit B",
+        "note": "request_changes"
+      },
+      "commitB": {
+        "title": "Le commit B doit être revérifié",
+        "explain": "Le développeur a corrigé le compteur, ajouté un test de non-régression et créé un nouveau commit. Le verdict sur A ne s'applique pas à B.",
+        "cta": "Refaire la même vérification",
+        "note": "Mêmes quatre tâches"
+      },
+      "checkB": {
+        "title": "Le commit B passe cette vérification",
+        "explain": "Le compteur atteint 0. Les quatre tâches reviennent quand le filtre est désactivé. Ensuite, rassemblez les preuves et vérifiez si un brouillon est autorisé.",
+        "explainUnfiltered": "Les quatre tâches sont là et le compteur est à 0. Cette vérification est passée. Les preuves et les contrôles de brouillon viennent ensuite.",
+        "cta": "Recommencer",
+        "note": "Aucune PR créée"
+      }
+    }
+  },
+  "factsBar": {
+    "worksWithLabel": "Compatible avec",
+    "runsOnLabel": "Tourne sur",
+    "openSourceLabel": "Code ouvert",
+    "openSourceValue": "CLI et Skill · Licence MIT"
+  },
+  "how": {
+    "title": "Comment savoir si ça fonctionne\u00a0?",
+    "lead": "Un interrupteur fonctionnel peut cacher un bug. Quand vous terminez la dernière tâche, le compteur correspond-il encore à la liste\u00a0?",
+    "cards": {
+      "designer": {
+        "eyebrow": "01 / Designer",
+        "title": "Vous convenez du test",
+        "body": "Activez le filtre. Seules les tâches à faire doivent apparaître. Terminez-les toutes et le compteur doit passer à zéro. Désactivez-le et les quatre tâches doivent revenir.",
+        "example": "L'agent consigne le comportement et le test dans outcome.md. Une maquette cliquable aide quand l'interaction demande une décision."
+      },
+      "builder": {
+        "eyebrow": "02 / Builder",
+        "title": "Tester l'implémentation",
+        "body": "Une fois votre accord donné, le développeur implémente le changement, essaie le filtre sur la vraie page, lance les tests du projet, enregistre des captures et crée un commit.",
+        "example": "Un aperçu en direct configuré peut lancer un test rapide. La validation du design passe toujours en premier."
+      },
+      "checker": {
+        "eyebrow": "03 / Checker",
+        "title": "Une vérification indépendante",
+        "body": "Le vérificateur voit le commit et le test convenu, sans les justifications du développeur. Il termine la dernière tâche avec le filtre actif et lit le compteur.",
+        "example": "Cet exemple déclare Tier 2. Un correctif exige un nouveau commit et une nouvelle vérification."
+      }
+    }
+  },
+  "setup": {
+    "title": "Essayer dans votre projet",
+    "lead": "Utilisez le mode local pour vous entraîner sans ouvrir de PR distante. Il vous faut uv, Python 3.12+, Git et Bash sur macOS ou Linux.",
+    "copy": "Copier",
+    "copied": "Copié",
+    "copyManual": "Sélectionné. Copiez manuellement.",
+    "step1": {
+      "title": "Installer la CLI",
+      "body": "Installe la CLI depuis la branche par défaut sur GitHub (version actuelle v0.8.0, zéro dépendance Python à l'exécution).",
+      "copyAria": "Copier la commande d'installation"
+    },
+    "step2": {
+      "title": "Initialiser à la racine de votre dépôt Git",
+      "runtimeGroupLabel": "Choisissez votre agent",
+      "copyAria": "Copier la commande d'initialisation",
+      "skillPathLabel": "Chemin du Skill installé\u00a0:",
+      "preserveNote": "Si .featctl.toml existe déjà, featctl init le conserve sauf si vous passez --force. Vérifiez que forge.provider vaut local avant l'exercice.",
+      "noscriptHeading": "Commandes pour les autres agents\u00a0:"
+    },
+    "step3": {
+      "title": "Transmettre la demande à votre agent",
+      "body": "Ajoutez les commandes de test de votre projet dans .featctl.toml. Relisez et enregistrez dans un commit les fichiers de configuration, passez sur une branche de fonctionnalité, puis envoyez cette demande à votre agent.",
+      "copyAria": "Copier la demande d'exemple",
+      "prompt": "Utilisez /featctl TASK-7 pour ajouter un interrupteur «\u00a0À faire uniquement\u00a0» à la liste de tâches. Utilisez Tier 2 pour cet exercice. Montrez-moi l'aperçu et le plan de test. Attendez ma validation avant de coder."
+    }
+  },
+  "faq": {
+    "title": "Questions fréquentes",
+    "lead": "La démo modifie uniquement la liste d'exemple sur cette page. Elle ne lit jamais votre dépôt, ne lance aucune commande et n'ouvre aucune pull request.",
+    "items": {
+      "mock": {
+        "q": "Chaque demande a-t-elle droit à une maquette cliquable\u00a0?",
+        "a1": "Non. Pour du travail backend, du texte avec des exemples d'entrées et de sorties suffit. Quand des choix d'interface demandent un accord, l'agent peut créer un fichier design-mock.html. Une fois votre accord explicite donné, l'agent enregistre cette révision avec featctl preview TASK-7 --stage design --approve."
+      },
+      "checker": {
+        "q": "Quand une vérification indépendante est-elle requise\u00a0?",
+        "a1": "Dans v0.8.0, [checker].enforce vaut false par défaut. Malgré cela, tout verdict request_changes non résolu sur le commit courant (y compris une dérive de pack obsolète sur le même HEAD) bloque toujours featctl ship, quel que soit le niveau de risque. Sans enforce = true, un travail de Tier 2/3 ou des modifications de protected_invariant_paths sans approbation active émettent des avertissements plutôt qu'un blocage strict\u00a0; définissez enforce = true sous [checker] dans .featctl.toml pour exiger une approbation indépendante valide sur HEAD avant chaque brouillon.",
+        "a2": "Vous pouvez exécuter le vérificateur soit via [checker].command dans un worktree détaché temporaire en lecture seule sur HEAD, soit en lançant featctl check TASK-7 --pack puis en remettant le pack à une nouvelle session indépendante qui enregistre son verdict avec --result-file."
+      },
+      "merge": {
+        "q": "Une vérification réussie fusionne-t-elle mon code\u00a0?",
+        "a1": "Non. Lancez featctl bundle TASK-7 --explain sur un commit propre pour examiner ready_to_ship et blockers, puis vérifiez localement avec featctl ship TASK-7 --dry-run. La publication distante exige une autorisation, un dépôt origin, une CLI gh ou glab authentifiée et une branche vérifiée déjà poussée. Avec forge.auto_merge = \"off\", featctl ouvre uniquement des Draft PR et ne fusionne jamais automatiquement."
+      }
+    }
+  },
+  "footer": {
+    "source": "Code source sur GitHub ↗",
+    "top": "Haut de page ↑"
+  },
+  "noscriptNotice": "JavaScript est désactivé. Toutes les commandes d'installation, les chemins de Skill, la FAQ et les liens de langue restent disponibles sans script.",
+  "notFound": {
+    "title": "Page introuvable",
+    "lead": "Cette adresse n'existe pas sur le site de featctl. Revenez à la page d'accueil ou choisissez une autre langue ci-dessous.",
+    "homeCta": "Retour à l'accueil",
+    "languagesLabel": "Langues disponibles"
+  }
+}

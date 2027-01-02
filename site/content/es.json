@@ -1,0 +1,185 @@
+{
+  "meta": {
+    "title": "featctl · Antes de que la IA programe, acuerda la prueba",
+    "description": "Acuerda pasos de aceptación verificables antes de que tu agente de IA escriba código y deja que un verificador independiente pruebe el diff del commit."
+  },
+  "skip": "Ir al contenido principal",
+  "nav": {
+    "label": "Navegación principal",
+    "preview": "Pruébalo",
+    "how": "Cómo funciona",
+    "setup": "Instalación",
+    "faq": "FAQ",
+    "mobileSetup": "Instalar",
+    "github": "GitHub",
+    "langAria": "Elegir idioma",
+    "themeLight": "Usar modo claro",
+    "themeDark": "Usar modo oscuro",
+    "themeSwitchedLight": "Modo claro activado.",
+    "themeSwitchedDark": "Modo oscuro activado."
+  },
+  "hero": {
+    "titleLine1": "Antes de que la IA programe,",
+    "titleLine2": "acuerda la prueba.",
+    "lead": "Con featctl, defines junto a tu agente de IA qué probar y qué deberías ver. Después, un verificador independiente puede probar el código del commit para detectar casos que el desarrollador pasó por alto.",
+    "installCta": "Instalar featctl",
+    "docsCta": "Leer la documentación"
+  },
+  "preview": {
+    "title": "Ejemplo interactivo · Sin IA",
+    "reset": "Reiniciar",
+    "listTitle": "Viaje de fin de semana",
+    "counterSuffix": " por hacer",
+    "visibleSuffix": " a la vista",
+    "completedLabel": "Completada",
+    "openLabel": "Pendiente",
+    "emptyText": "No hay tareas pendientes",
+    "filterLabel": "Solo pendientes",
+    "viewsLabel": "Comparar diseños",
+    "viewBefore": "Antes",
+    "viewPreview": "Vista previa",
+    "backToDesign": "Volver al diseño",
+    "ruleLabel": "Regla acordada",
+    "ruleText": "El filtro muestra tareas pendientes; completar la última baja el contador a 0; desactivarlo devuelve las cuatro.",
+    "noscriptCta": "Pruébalo en tu proyecto",
+    "noscriptNote": "Activa JavaScript para probar la demo de 6 pasos",
+    "tasks": {
+      "tickets": "Reservar pasajes de tren",
+      "map": "Descargar el mapa",
+      "booking": "Confirmar la reserva",
+      "bag": "Preparar el equipaje"
+    },
+    "phases": {
+      "request": {
+        "title": "La solicitud",
+        "explain": "Agrega un interruptor de «Solo pendientes» a esta lista.",
+        "cta": "Pedir vista previa",
+        "note": "Prueba marcar una tarea"
+      },
+      "design": {
+        "title": "Revisa el diseño",
+        "explain": "Oculta las tareas completadas. Al terminar la última, el contador debe quedar en 0. Al desactivar el filtro, deben volver las cuatro tareas.",
+        "explainBefore": "Antes del cambio, las cuatro tareas aparecen juntas. Vuelve a la vista previa para probar el filtro.",
+        "cta": "Aprobar diseño",
+        "ctaTryFilter": "Probar el filtro",
+        "note": "Comprueba las tres reglas",
+        "noteBefore": "Vuelve a la vista previa",
+        "noteTryFilter": "O usa el interruptor"
+      },
+      "commitA": {
+        "title": "El desarrollador creó el commit A",
+        "explain": "El desarrollador implementó el diseño aprobado y probó el interruptor. Oculta las tareas terminadas. ¿Qué pasó por alto?",
+        "explainCaught": "Lo detectaste. No quedan tareas pendientes, pero el contador marca 1. Pide al verificador que repita la prueba con las cuatro tareas originales.",
+        "cta": "Ejecutar verificación independiente",
+        "note": "Lista original · Tier 2",
+        "noteCaught": "Declarado en Tier 2"
+      },
+      "checkA": {
+        "title": "El commit A necesita cambios",
+        "explain": "El verificador completó la última tarea con el filtro activo. La lista está vacía, pero el contador sigue en 1. Se esperaba 0. El borrador queda bloqueado.",
+        "explainUnfiltered": "Las cuatro están completas, pero el contador marca 1. El verificador registró request_changes y pidió una corrección.",
+        "cta": "Corregir y crear commit B",
+        "note": "request_changes"
+      },
+      "commitB": {
+        "title": "El commit B necesita nueva verificación",
+        "explain": "El desarrollador corrigió el contador, agregó una prueba de regresión y volvió a hacer commit. El veredicto de A no aplica a B.",
+        "cta": "Repetir la misma verificación",
+        "note": "Las mismas cuatro tareas"
+      },
+      "checkB": {
+        "title": "El commit B pasó esta verificación",
+        "explain": "El contador llega a 0. Las cuatro tareas reaparecen al desactivar el filtro. El siguiente paso es reunir la evidencia y comprobar si se permite un borrador.",
+        "explainUnfiltered": "Las cuatro tareas están aquí y el contador está en 0. Esta verificación pasó. Luego siguen la evidencia y los controles del borrador.",
+        "cta": "Probar de nuevo",
+        "note": "Sin PR creada"
+      }
+    }
+  },
+  "factsBar": {
+    "worksWithLabel": "Funciona con",
+    "runsOnLabel": "Se ejecuta en",
+    "openSourceLabel": "Código abierto",
+    "openSourceValue": "CLI y Skill · Licencia MIT"
+  },
+  "how": {
+    "title": "¿Cómo sabes que funciona?",
+    "lead": "Un interruptor que funciona puede ocultar un fallo. Cuando terminas la última tarea, ¿el contador coincide con la lista?",
+    "cards": {
+      "designer": {
+        "eyebrow": "01 / Designer",
+        "title": "Acuerdas la prueba",
+        "body": "Activa el filtro. Solo deben mostrarse las tareas pendientes. Complétalas todas y el contador debe llegar a cero. Desactívalo y deben volver las cuatro tareas.",
+        "example": "El agente registra el comportamiento y la prueba en outcome.md. Una maqueta interactiva ayuda cuando la interacción requiere una decisión."
+      },
+      "builder": {
+        "eyebrow": "02 / Builder",
+        "title": "Prueba la implementación",
+        "body": "Una vez que das el visto bueno, el desarrollador implementa el cambio, prueba el filtro en la página real, ejecuta las pruebas del proyecto, guarda capturas y hace commit.",
+        "example": "Una vista previa en vivo configurada puede ejecutar una prueba rápida. La aprobación del diseño sigue yendo primero."
+      },
+      "checker": {
+        "eyebrow": "03 / Checker",
+        "title": "Una verificación independiente",
+        "body": "El verificador ve el commit y la prueba acordada sin las explicaciones del desarrollador. Completa la última tarea con el filtro activo y revisa el contador.",
+        "example": "Este ejemplo declara Tier 2. Una corrección requiere un nuevo commit y una nueva verificación."
+      }
+    }
+  },
+  "setup": {
+    "title": "Pruébalo en tu proyecto",
+    "lead": "Usa el modo local para ensayar sin abrir una PR remota. Necesitarás uv, Python 3.12+, Git y Bash en macOS o Linux.",
+    "copy": "Copiar",
+    "copied": "Copiado",
+    "copyManual": "Seleccionado. Copia manualmente.",
+    "step1": {
+      "title": "Instala la CLI",
+      "body": "Instala la CLI desde la rama principal en GitHub (versión actual v0.8.0, cero dependencias de ejecución en Python).",
+      "copyAria": "Copiar comando de instalación"
+    },
+    "step2": {
+      "title": "Inicializa en la raíz de tu repositorio Git",
+      "runtimeGroupLabel": "Elige tu agente",
+      "copyAria": "Copiar comando de inicialización",
+      "skillPathLabel": "Ruta del Skill instalado:",
+      "preserveNote": "Si .featctl.toml ya existe, featctl init lo conserva a menos que pases --force. Verifica que forge.provider esté en local antes del ensayo.",
+      "noscriptHeading": "Comandos para otros agentes:"
+    },
+    "step3": {
+      "title": "Envía la solicitud a tu agente",
+      "body": "Agrega los comandos de prueba de tu proyecto en .featctl.toml. Revisa y haz commit de los archivos de configuración, cambia a una rama de trabajo y envía esta solicitud a tu agente.",
+      "copyAria": "Copiar solicitud de ejemplo",
+      "prompt": "Usa /featctl TASK-7 para agregar un interruptor de «Solo pendientes» a la lista de tareas. Usa Tier 2 para este ejercicio. Muéstrame la vista previa y el plan de pruebas. Espera mi aprobación antes de programar."
+    }
+  },
+  "faq": {
+    "title": "Preguntas frecuentes",
+    "lead": "La demo solo modifica la lista de ejemplo en esta página. Nunca lee tu repositorio, ejecuta comandos ni abre pull requests.",
+    "items": {
+      "mock": {
+        "q": "¿Cada solicitud incluye una maqueta interactiva?",
+        "a1": "No. El trabajo de backend puede describirse en texto con entradas y salidas de ejemplo. Cuando las decisiones de interfaz requieren consenso, el agente puede crear un archivo design-mock.html. Tras tu aprobación explícita, el agente registra esa revisión con featctl preview TASK-7 --stage design --approve."
+      },
+      "checker": {
+        "q": "¿Cuándo se requiere una verificación independiente?",
+        "a1": "En v0.8.0, [checker].enforce viene en false por defecto. Aun así, cualquier veredicto request_changes sin resolver en el commit actual (incluida una deriva de paquete obsoleto en el mismo HEAD) siempre bloquea featctl ship en cualquier nivel de riesgo. Sin enforce = true, el trabajo de Tier 2/3 o los cambios en protected_invariant_paths sin una aprobación vigente emiten advertencias en lugar de un bloqueo estricto; configura enforce = true bajo [checker] en .featctl.toml para exigir una aprobación independiente válida en HEAD antes de cada borrador.",
+        "a2": "Puedes ejecutar el verificador mediante [checker].command dentro de un worktree temporal desconectado en solo lectura sobre HEAD, o ejecutar featctl check TASK-7 --pack y entregar el paquete a una sesión independiente nueva que registre su veredicto con --result-file."
+      },
+      "merge": {
+        "q": "¿Una verificación aprobada fusiona mi código?",
+        "a1": "No. Ejecuta featctl bundle TASK-7 --explain sobre un commit limpio para revisar ready_to_ship y blockers, y luego comprueba en local con featctl ship TASK-7 --dry-run. Publicar en remoto requiere permiso, origin, una CLI de gh o glab autenticada y una rama verificada ya subida. Con forge.auto_merge = \"off\", featctl solo abre Draft PRs y nunca fusiona automáticamente."
+      }
+    }
+  },
+  "footer": {
+    "source": "Código fuente en GitHub ↗",
+    "top": "Volver arriba ↑"
+  },
+  "noscriptNotice": "JavaScript está desactivado. Todos los comandos de instalación, rutas del Skill, preguntas frecuentes y enlaces de idioma siguen disponibles sin scripts.",
+  "notFound": {
+    "title": "Página no encontrada",
+    "lead": "Esta dirección no existe en el sitio de featctl. Vuelve a la página de inicio o elige otro idioma abajo.",
+    "homeCta": "Volver al inicio",
+    "languagesLabel": "Idiomas disponibles"
+  }
+}
