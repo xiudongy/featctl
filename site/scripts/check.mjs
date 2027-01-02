@@ -23,7 +23,7 @@ import {
   ogImagePath,
   pageFile,
 } from "../src/langs.js";
-import { SITE_DIR, gzipSize } from "./build.mjs";
+import { SITE_DIR, gzipSize, renderHeaders } from "./build.mjs";
 import { auditAllLocales } from "./l10n.mjs";
 import {
   OG_IMAGE_HEIGHT,
@@ -416,6 +416,9 @@ function checkNotFoundHtml(html, lang, fileLabel, siteConfig, errors) {
   }
 
   const anchors = collectTags(html, "a");
+  if (anchors.some((a) => a["aria-current"] === "page") || /\baria-current\s*=\s*"page"/i.test(html)) {
+    errors.push(`${fileLabel}: 404 page must not emit aria-current="page"`);
+  }
   for (const entry of LANGS) {
     const expectedHref = home(entry.code);
     if (!anchors.some((a) => a.href === expectedHref)) {
@@ -475,6 +478,44 @@ function checkRobotsTxt(distDir, siteConfig, errors) {
   const expected = renderRobots(siteConfig);
   if (actual !== expected) {
     errors.push(`robots.txt mismatch (expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)})`);
+  }
+}
+
+function checkHeadersFile(distDir, siteConfig, errors) {
+  const headersPath = path.join(distDir, "_headers");
+  if (!fs.existsSync(headersPath)) {
+    errors.push(`Missing _headers: ${headersPath}`);
+    return;
+  }
+
+  const actual = fs.readFileSync(headersPath, "utf8");
+  const expected = renderHeaders(siteConfig);
+
+  if (!actual.includes("X-Content-Type-Options: nosniff")) {
+    errors.push("_headers missing X-Content-Type-Options: nosniff");
+  }
+  if (!actual.includes("Referrer-Policy:")) {
+    errors.push("_headers missing Referrer-Policy header");
+  }
+  if (!actual.includes("Content-Security-Policy:")) {
+    errors.push("_headers missing Content-Security-Policy header");
+  }
+  if (!actual.includes("Permissions-Policy:")) {
+    errors.push("_headers missing Permissions-Policy header");
+  }
+
+  checkAssetUrls(actual, "_headers", errors);
+
+  if (siteConfig.preview) {
+    if (!actual.includes("X-Robots-Tag: noindex, nofollow")) {
+      errors.push("_headers preview build must include X-Robots-Tag: noindex, nofollow");
+    }
+  } else if (/noindex/i.test(actual)) {
+    errors.push("_headers production build must not contain noindex");
+  }
+
+  if (actual !== expected) {
+    errors.push("_headers mismatch (differs from renderHeaders output)");
   }
 }
 
@@ -600,6 +641,7 @@ export function runChecks({
   checkOgImages(distDir, errors);
   checkSitemapXml(distDir, siteConfig, errors);
   checkRobotsTxt(distDir, siteConfig, errors);
+  checkHeadersFile(distDir, siteConfig, errors);
 
   if (errors.length > 0) {
     throw new Error(`Site check failed with ${errors.length} issue(s):\n- ${errors.join("\n- ")}`);

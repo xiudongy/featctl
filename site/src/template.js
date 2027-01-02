@@ -41,9 +41,9 @@ export function safeJson(value) {
     .replaceAll(">", "\\u003e");
 }
 
-function renderLangMenu(copy, lang) {
+function renderLangMenu(copy, lang, { markCurrent = true } = {}) {
   const options = LANGS.map((entry) => {
-    const currentAttr = entry.code === lang.code ? ' aria-current="page"' : "";
+    const currentAttr = markCurrent && entry.code === lang.code ? ' aria-current="page"' : "";
     return `<li><a class="langOption" data-lang-link="${escapeHtml(entry.code)}" href="${escapeHtml(home(entry.code))}" lang="${escapeHtml(entry.html)}" hreflang="${escapeHtml(entry.html)}"${currentAttr}><span>${escapeHtml(entry.name)}</span><span class="mono langTag" aria-hidden="true">${escapeHtml(entry.html)}</span></a></li>`;
   }).join("");
 
@@ -241,7 +241,7 @@ ${SVG_SPRITE}
 <header class="band" id="top"><div class="wrap top">
  <a class="brand" href="${escapeHtml(home(lang.code))}"><svg viewBox="0 0 24 24" class="mark" aria-hidden="true"><path d="M8 3H3v18h5M16 3h5v18h-5M8 12h8M12 8v8"/></svg><span translate="no">featctl</span></a>
  <div class="tools">
-  ${renderLangMenu(copy, lang)}
+  ${renderLangMenu(copy, lang, { markCurrent: false })}
   ${renderThemeButton(copy)}
   <a class="button" href="${escapeHtml(REPO_URL)}" target="_blank" rel="noopener noreferrer">${escapeHtml(copy.nav.github)}</a>
  </div>
