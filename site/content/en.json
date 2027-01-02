@@ -6,7 +6,7 @@
   "skip": "Skip to main content",
   "nav": {
     "label": "Primary navigation",
-    "preview": "Preview",
+    "preview": "Try it",
     "how": "How it works",
     "setup": "Setup",
     "faq": "FAQ",
@@ -26,23 +26,75 @@
     "docsCta": "Read the docs"
   },
   "preview": {
-    "title": "Acceptance preview · Static sample",
+    "title": "Interactive example · No AI runs here",
+    "reset": "Reset",
     "listTitle": "Weekend trip",
-    "counter": "2 open",
+    "counterSuffix": " open",
+    "visibleSuffix": " visible",
     "completedLabel": "Completed",
     "openLabel": "Open",
+    "emptyText": "No unfinished tasks",
+    "filterLabel": "Show unfinished only",
+    "viewsLabel": "Compare designs",
+    "viewBefore": "Before",
+    "viewPreview": "Design preview",
+    "backToDesign": "Back to design",
+    "ruleLabel": "Agreed rule",
+    "ruleText": "Filter shows open tasks; finishing the last one drops the count to 0; turning it off restores all four.",
+    "noscriptCta": "Try it in your project",
+    "noscriptNote": "Enable JavaScript to try the 6-step demo",
     "tasks": {
       "tickets": "Book train tickets",
       "map": "Download the map",
       "booking": "Confirm the booking",
       "bag": "Pack a bag"
     },
-    "ruleLabel": "Agreed rule",
-    "ruleText": "Filter shows open tasks; finishing the last one drops the count to 0; turning it off restores all four.",
-    "stageLabel": "Designer · Builder · Checker",
-    "explain": "Record these three expectations in outcome.md and approve before coding. After commit, an independent checker tests the real diff against the contract before a Draft PR is opened.",
-    "cta": "Try it in your project",
-    "note": "Local rehearsal · No remote PR"
+    "phases": {
+      "request": {
+        "title": "The request",
+        "explain": "Add a \"Show unfinished only\" switch to this list.",
+        "cta": "Request a preview",
+        "note": "Try checking a task"
+      },
+      "design": {
+        "title": "Check the design",
+        "explain": "Hide completed tasks. Finish the last one and the count should be 0. Turn the filter off and all four tasks should return.",
+        "explainBefore": "Before the change, all four tasks appear together. Return to the preview to try the filter.",
+        "cta": "Approve the design",
+        "ctaTryFilter": "Try the filter",
+        "note": "Check all three rules",
+        "noteBefore": "Return to the preview",
+        "noteTryFilter": "Or use the switch"
+      },
+      "commitA": {
+        "title": "The builder committed A",
+        "explain": "The builder implemented the approved design and tested the switch. It hides finished tasks. What did they miss?",
+        "explainCaught": "You caught it. No unfinished tasks remain, yet the count is 1. Have the checker repeat the test on the original four tasks.",
+        "cta": "Run an independent check",
+        "note": "Original set · Tier 2",
+        "noteCaught": "Declared Tier 2"
+      },
+      "checkA": {
+        "title": "Commit A needs changes",
+        "explain": "The checker finished the last task with the filter on. The list is empty but the count still says 1. Expected 0. The draft is blocked.",
+        "explainUnfiltered": "All four are complete, yet the counter says 1. The checker recorded request_changes and asked for a fix.",
+        "cta": "Fix and commit B",
+        "note": "request_changes"
+      },
+      "commitB": {
+        "title": "Commit B needs a fresh check",
+        "explain": "The builder fixed the count, added a regression test and committed again. The verdict on A does not apply to B.",
+        "cta": "Repeat the same check",
+        "note": "Same four tasks"
+      },
+      "checkB": {
+        "title": "Commit B passed this check",
+        "explain": "The count reaches 0. All four tasks return when the filter is off. Next, collect the evidence and check whether a draft is allowed.",
+        "explainUnfiltered": "All four tasks are here and the count is 0. This check passed. Evidence and draft checks still come next.",
+        "cta": "Try again",
+        "note": "No PR created"
+      }
+    }
   },
   "factsBar": {
     "worksWithLabel": "Works with",
@@ -102,7 +154,7 @@
   },
   "faq": {
     "title": "Common questions",
-    "lead": "This page is a static reference. It does not read your repo, run commands or open pull requests.",
+    "lead": "The demo only changes the sample list on this page. It never reads your repo, runs commands or opens pull requests.",
     "items": {
       "mock": {
         "q": "Does every request get a clickable mock?",

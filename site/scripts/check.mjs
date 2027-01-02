@@ -166,8 +166,13 @@ function checkContent(contentDir, errors) {
   for (const [locale, copy] of Object.entries({ en: enCopy, zh: zhCopy })) {
     const leaves = collectLeaves(copy);
     const joined = leaves.join("\n");
-    if (/\bv?0\.6\.0\b/.test(joined)) {
-      errors.push(`${locale}.json contains outdated 0.6.0 reference`);
+    for (const m of joined.matchAll(/\bv?(\d+\.\d+\.\d+)\b/g)) {
+      if (m[1] !== VERSION) {
+        errors.push(`${locale}.json contains mismatched version "${m[0]}" (expected ${VERSION})`);
+      }
+    }
+    if (!joined.includes(`v${VERSION}`)) {
+      errors.push(`${locale}.json must mention current version v${VERSION}`);
     }
     if (joined.includes("\u2014")) {
       errors.push(`${locale}.json contains an em dash`);
@@ -186,7 +191,12 @@ function checkBuiltHtml(html, lang, fileLabel, errors) {
     errors.push(`${fileLabel}: <html lang="${langAttr}"> != "${lang.html}"`);
   }
 
-  if (/\bv?0\.6\.0\b/.test(html)) {
+  for (const m of html.matchAll(/\bv(\d+\.\d+\.\d+)\b/g)) {
+    if (m[1] !== VERSION) {
+      errors.push(`${fileLabel}: contains mismatched version "${m[0]}" (expected v${VERSION})`);
+    }
+  }
+  if (/(?<![v\d.])0\.6\.0\b/.test(html)) {
     errors.push(`${fileLabel}: contains outdated 0.6.0 reference`);
   }
 
@@ -258,11 +268,56 @@ function checkBuiltHtml(html, lang, fileLabel, errors) {
     errors.push(`${fileLabel}: missing <noscript> rule hiding .js-only controls`);
   }
 
+  const appVer = html.match(/<script\s+type="module"\s+src="\/app\.js\?v=([^"]+)"/)?.[1];
+  const demoPreloadVer = html.match(/<link\s+rel="modulepreload"\s+href="\/demo\.js\?v=([^"]+)"/)?.[1];
+  if (!appVer || !demoPreloadVer || appVer !== demoPreloadVer) {
+    errors.push(`${fileLabel}: modulepreload /demo.js?v= must match /app.js?v=`);
+  }
+
   const previewSection = html.match(/<section\b[^>]*\bid="preview"[\s\S]*?<\/section>/i)?.[0];
   if (!previewSection) {
     errors.push(`${fileLabel}: missing #preview section`);
-  } else if (/<button\b/i.test(previewSection)) {
-    errors.push(`${fileLabel}: #preview must not contain <button> elements in P1`);
+  } else {
+    if (/<button\b/i.test(previewSection)) {
+      errors.push(`${fileLabel}: #preview must not contain <button> elements in static HTML`);
+    }
+    const progressHtml =
+      previewSection.match(/<ol\b[^>]*\bclass="[^"]*\bprogress\b[^"]*"[^>]*>([\s\S]*?)<\/ol>/i)?.[1] || "";
+    const progressItems = progressHtml.match(/<li\b[^>]*>/gi) || [];
+    const litItems = progressHtml.match(/<li\b[^>]*\bclass="[^"]*\bon\b[^"]*"[^>]*>/gi) || [];
+    if (progressItems.length !== 6 || litItems.length !== 1) {
+      errors.push(
+        `${fileLabel}: #preview .progress must have 6 <li> items with exactly 1 .on (found ${progressItems.length} items, ${litItems.length} lit)`
+      );
+    }
+    if (!/<span\b[^>]*\bid="num"[^>]*>01 \/ 06<\/span>/.test(previewSection)) {
+      errors.push(`${fileLabel}: #preview #num must display "01 / 06" in static HTML`);
+    }
+  }
+
+  const demoCopyMatch = html.match(
+    /<script\s+type="application\/json"\s+id="demo-copy">([\s\S]*?)<\/script>/
+  );
+  if (!demoCopyMatch) {
+    errors.push(`${fileLabel}: missing <script type="application/json" id="demo-copy">`);
+  } else {
+    try {
+      const parsed = JSON.parse(demoCopyMatch[1]);
+      if (!parsed || typeof parsed !== "object" || !parsed.phases || !parsed.tasks) {
+        errors.push(`${fileLabel}: #demo-copy JSON is missing phases or tasks`);
+      }
+    } catch (err) {
+      errors.push(`${fileLabel}: #demo-copy contains invalid JSON (${err.message})`);
+    }
+  }
+}
+
+const ALLOWED_ASSET_NS_URLS = new Set(["http://www.w3.org/2000/svg"]);
+
+function checkAssetUrls(source, label, errors, { allowSvgNs = false } = {}) {
+  for (const m of source.matchAll(/https?:\/\/[^\s"'<>)]+/gi)) {
+    if (allowSvgNs && ALLOWED_ASSET_NS_URLS.has(m[0])) continue;
+    errors.push(`${label} must not contain external http(s) URLs (found "${m[0]}")`);
   }
 }
 
@@ -278,26 +333,33 @@ export function runChecks({
   checkContent(contentDir, errors);
 
   const cssPath = path.join(distDir, "site.css");
+  const demoPath = path.join(distDir, "demo.js");
   const jsPath = path.join(distDir, "app.js");
 
   if (!fs.existsSync(cssPath)) errors.push(`Missing built asset: ${cssPath}`);
+  if (!fs.existsSync(demoPath)) errors.push(`Missing built asset: ${demoPath}`);
   if (!fs.existsSync(jsPath)) errors.push(`Missing built asset: ${jsPath}`);
 
   const budgets = {};
 
-  if (fs.existsSync(cssPath) && fs.existsSync(jsPath)) {
+  if (fs.existsSync(cssPath) && fs.existsSync(demoPath) && fs.existsSync(jsPath)) {
     const css = fs.readFileSync(cssPath, "utf8");
-    const js = fs.readFileSync(jsPath, "utf8");
+    const demoJs = fs.readFileSync(demoPath, "utf8");
+    const appJs = fs.readFileSync(jsPath, "utf8");
 
-    if (/https?:\/\//i.test(css)) {
-      errors.push("site.css must not contain external http(s) URLs");
-    }
-    if (/https?:\/\//i.test(js)) {
-      errors.push("app.js must not contain external http(s) URLs");
+    checkAssetUrls(css, "site.css", errors);
+    checkAssetUrls(demoJs, "demo.js", errors);
+    checkAssetUrls(appJs, "app.js", errors, { allowSvgNs: true });
+
+    const appDemoImportVer = appJs.match(/from\s+["']\.\/demo\.js\?v=([^"']+)["']/)?.[1];
+    if (!appDemoImportVer) {
+      errors.push("app.js must import versioned ./demo.js?v=<hash>");
     }
 
     const cssBytes = gzipSize(css);
-    const jsBytes = gzipSize(js);
+    const demoBytes = gzipSize(demoJs);
+    const appBytes = gzipSize(appJs);
+    const jsBytes = appBytes + demoBytes;
 
     for (const lang of LANGS) {
       const rel = lang.code === "zh" ? "index.html" : `${lang.code}/index.html`;
@@ -310,12 +372,19 @@ export function runChecks({
       const html = fs.readFileSync(htmlPath, "utf8");
       checkBuiltHtml(html, lang, rel, errors);
 
+      const pageAppVer = html.match(/<script\s+type="module"\s+src="\/app\.js\?v=([^"]+)"/)?.[1];
+      if (appDemoImportVer && pageAppVer && appDemoImportVer !== pageAppVer) {
+        errors.push(`${rel}: app.js ./demo.js?v=${appDemoImportVer} does not match page asset v=${pageAppVer}`);
+      }
+
       const htmlBytes = gzipSize(html);
       const totalBytes = htmlBytes + cssBytes + jsBytes;
       budgets[lang.code] = {
         route: lang.code === "zh" ? "/" : `/${lang.code}/`,
         htmlBytes,
         cssBytes,
+        appBytes,
+        demoBytes,
         jsBytes,
         totalBytes,
         budgetBytes,
@@ -346,7 +415,7 @@ if (isMainModule()) {
   for (const lang of LANGS) {
     const b = result.budgets[lang.code];
     console.log(
-      `  [${lang.code}] ${b.route} gzip-9: HTML ${b.htmlBytes} B + CSS ${b.cssBytes} B + JS ${b.jsBytes} B = ${b.totalBytes} B / ${b.budgetBytes} B`
+      `  [${lang.code}] ${b.route} gzip-9: HTML ${b.htmlBytes} B + CSS ${b.cssBytes} B + JS ${b.jsBytes} B (app ${b.appBytes} B + demo ${b.demoBytes} B) = ${b.totalBytes} B / ${b.budgetBytes} B`
     );
   }
 }

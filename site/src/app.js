@@ -1,8 +1,30 @@
+import {
+  DEMO_TASKS,
+  createInitialState,
+  deriveDemoView,
+  deserializeState,
+  reduceDemo,
+  serializeState,
+  visibleTaskIds,
+} from "./demo.js";
+
 const THEME_KEY = "featctl-theme";
 const RUNTIME_KEY = "featctl-runtime";
+const DEMO_HANDOFF_KEY = "featctl-demo-handoff";
 const RESET_DELAY_MS = 2400;
+const SVG_NS = "http://www.w3.org/2000/svg";
 
-function readStorage(storage, key) {
+function getStorage(win, kind) {
+  try {
+    return win?.[kind] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readStorage(win, kind, key) {
+  const storage = getStorage(win, kind);
+  if (!storage || typeof storage.getItem !== "function") return null;
   try {
     return storage.getItem(key);
   } catch {
@@ -10,11 +32,410 @@ function readStorage(storage, key) {
   }
 }
 
-function writeStorage(storage, key, value) {
+function writeStorage(win, kind, key, value) {
+  const storage = getStorage(win, kind);
+  if (!storage || typeof storage.setItem !== "function") return false;
   try {
     storage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeStorage(win, kind, key) {
+  const storage = getStorage(win, kind);
+  if (!storage || typeof storage.removeItem !== "function") return false;
+  try {
+    storage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function createSvgUse(doc, iconName, size) {
+  const svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("aria-hidden", "true");
+  const use = doc.createElementNS(SVG_NS, "use");
+  use.setAttribute("href", `#${iconName}`);
+  svg.appendChild(use);
+  return svg;
+}
+
+function createNode(doc, tag, attrs = {}, children = []) {
+  const node = doc.createElement(tag);
+  for (const [key, val] of Object.entries(attrs)) {
+    if (val === undefined || val === null) continue;
+    if (key === "text") {
+      node.textContent = String(val);
+    } else if (key === "className") {
+      node.className = String(val);
+    } else if (key === "hidden") {
+      node.hidden = Boolean(val);
+    } else {
+      node.setAttribute(key, String(val));
+    }
+  }
+  for (const child of children) {
+    if (child) node.appendChild(child);
+  }
+  return node;
+}
+
+function clearChildren(node) {
+  while (node.firstChild) {
+    node.removeChild(node.firstChild);
+  }
+}
+
+function appendDemoParam(href, serialized) {
+  const hashIdx = href.indexOf("#");
+  const baseAndQuery = hashIdx === -1 ? href : href.slice(0, hashIdx);
+  const hash = hashIdx === -1 ? "" : href.slice(hashIdx);
+  const queryIdx = baseAndQuery.indexOf("?");
+  const base = queryIdx === -1 ? baseAndQuery : baseAndQuery.slice(0, queryIdx);
+  const query = queryIdx === -1 ? "" : baseAndQuery.slice(queryIdx + 1);
+  const params = new URLSearchParams(query);
+  params.set("demo", serialized);
+  return `${base}?${params.toString()}${hash}`;
+}
+
+function restoreHandoffState(win) {
+  const rawStored = readStorage(win, "sessionStorage", DEMO_HANDOFF_KEY);
+  if (rawStored !== null) {
+    removeStorage(win, "sessionStorage", DEMO_HANDOFF_KEY);
+    const parsed = deserializeState(rawStored);
+    if (parsed) return parsed;
+  }
+
+  const search = win?.location?.search || "";
+  if (search) {
+    try {
+      const params = new URLSearchParams(search);
+      const rawParam = params.get("demo");
+      if (rawParam !== null) {
+        params.delete("demo");
+        const nextQuery = params.toString();
+        const nextUrl =
+          (win.location.pathname || "/") +
+          (nextQuery ? `?${nextQuery}` : "") +
+          (win.location.hash || "");
+        try {
+          win.history?.replaceState?.(null, "", nextUrl);
+        } catch {}
+        const parsed = deserializeState(rawParam);
+        if (parsed) return parsed;
+      }
+    } catch {}
+  }
+
+  return createInitialState();
+}
+
+function pickExplain(phaseCopy, variant) {
+  if (variant === "before" && phaseCopy.explainBefore) return phaseCopy.explainBefore;
+  if (variant === "caught" && phaseCopy.explainCaught) return phaseCopy.explainCaught;
+  if (variant === "unfiltered" && phaseCopy.explainUnfiltered) return phaseCopy.explainUnfiltered;
+  return phaseCopy.explain;
+}
+
+function pickCta(phaseCopy, variant) {
+  if (variant === "tryFilter" && phaseCopy.ctaTryFilter) return phaseCopy.ctaTryFilter;
+  return phaseCopy.cta;
+}
+
+function pickNote(phaseCopy, variant) {
+  if (variant === "before" && phaseCopy.noteBefore) return phaseCopy.noteBefore;
+  if (variant === "tryFilter" && phaseCopy.noteTryFilter) return phaseCopy.noteTryFilter;
+  if (variant === "caught" && phaseCopy.noteCaught) return phaseCopy.noteCaught;
+  return phaseCopy.note;
+}
+
+function formatAnnouncement(parts) {
+  return parts
+    .filter(Boolean)
+    .map((part, idx, arr) => {
+      if (idx === arr.length - 1) return part;
+      return /[.!?。！？]$/.test(part) ? part : `${part}.`;
+    })
+    .join(" ");
+}
+
+function mountDemo(doc, win, announce) {
+  const preview = doc.getElementById("preview");
+  const copyScript = doc.getElementById("demo-copy");
+  if (!preview || !copyScript) return;
+
+  let copy;
+  try {
+    copy = JSON.parse(copyScript.textContent || "");
   } catch {
     return;
+  }
+  if (!copy || !copy.phases || !copy.tasks) return;
+
+  const previewBadge = doc.getElementById("previewBadge");
+  const canvasEl = preview.querySelector(".canvas");
+  const boardEl = preview.querySelector(".board");
+  const counterEl = doc.getElementById("counter");
+  const tasksEl = doc.getElementById("tasks");
+  const numEl = doc.getElementById("num");
+  const stepEl = doc.getElementById("step");
+  const explainEl = doc.getElementById("explain");
+  const actionsEl = doc.getElementById("demoActions");
+  const ctaLink = doc.getElementById("demoCtaLink");
+  const noteEl = doc.getElementById("note");
+  const progressItems = [...preview.querySelectorAll(".progress li")];
+
+  if (
+    !previewBadge ||
+    !canvasEl ||
+    !boardEl ||
+    !counterEl ||
+    !tasksEl ||
+    !numEl ||
+    !stepEl ||
+    !explainEl ||
+    !actionsEl ||
+    !ctaLink ||
+    !noteEl
+  ) {
+    return;
+  }
+
+  const restartBtn = createNode(doc, "button", { type: "button", className: "ghost", id: "restart" }, [
+    createSvgUse(doc, "again", 15),
+    createNode(doc, "span", { text: copy.reset }),
+  ]);
+  previewBadge.parentNode.replaceChild(restartBtn, previewBadge);
+
+  const beforeBtn = createNode(doc, "button", { type: "button", id: "before", text: copy.viewBefore });
+  const afterBtn = createNode(doc, "button", { type: "button", id: "after", text: copy.viewPreview });
+  const viewsEl = createNode(
+    doc,
+    "div",
+    {
+      id: "views",
+      className: "switcher",
+      role: "group",
+      "aria-label": copy.viewsLabel,
+      hidden: true,
+    },
+    [beforeBtn, afterBtn]
+  );
+  canvasEl.insertBefore(viewsEl, boardEl);
+
+  const filterBtn = createNode(
+    doc,
+    "button",
+    { type: "button", role: "switch", id: "filter", "aria-checked": "false" },
+    [
+      createNode(doc, "span", { text: copy.filterLabel }),
+      createNode(doc, "span", { className: "track", "aria-hidden": "true" }),
+    ]
+  );
+  const filterBarEl = createNode(doc, "div", { id: "filterBar", className: "filt", hidden: true }, [
+    filterBtn,
+  ]);
+  boardEl.appendChild(filterBarEl);
+
+  const nextLabelEl = createNode(doc, "span");
+  const nextIconSvg = createSvgUse(doc, "arrow", 17);
+  const nextIconUse = nextIconSvg.querySelector("use");
+  const nextBtn = createNode(
+    doc,
+    "button",
+    {
+      type: "button",
+      className: "button primary",
+      id: "next",
+      "aria-describedby": "explain",
+    },
+    [nextLabelEl, nextIconSvg]
+  );
+  const backDesignBtn = createNode(doc, "button", {
+    type: "button",
+    className: "ghost",
+    id: "backDesign",
+    hidden: true,
+    text: copy.backToDesign,
+  });
+  actionsEl.replaceChild(nextBtn, ctaLink);
+  actionsEl.insertBefore(backDesignBtn, noteEl);
+
+  let state = restoreHandoffState(win);
+
+  const renderDemo = ({ shouldAnnounce = false } = {}) => {
+    const view = deriveDemoView(state);
+    const phaseCopy = copy.phases[view.phaseKey];
+
+    preview.dataset.state = view.visualState;
+    for (let i = 0; i < progressItems.length; i += 1) {
+      progressItems[i].classList.toggle("on", i < view.progressLit);
+    }
+
+    viewsEl.hidden = !view.showViews;
+    beforeBtn.setAttribute("aria-pressed", String(state.view === "before"));
+    afterBtn.setAttribute("aria-pressed", String(state.view === "preview"));
+
+    filterBarEl.hidden = !view.showFilter;
+    filterBtn.setAttribute("aria-checked", String(view.filterChecked));
+
+    const counterText = `${view.count}${copy.counterSuffix}`;
+    counterEl.textContent = counterText;
+
+    clearChildren(tasksEl);
+    if (view.isEmpty) {
+      tasksEl.appendChild(
+        createNode(doc, "li", { className: "empty" }, [
+          createSvgUse(doc, "check", 25),
+          createNode(doc, "span", { text: copy.emptyText }),
+        ])
+      );
+    } else {
+      for (const taskId of view.visibleIds) {
+        const done = state.tasks[taskId];
+        const taskKey = DEMO_TASKS[taskId].id;
+        const boxEl = createNode(
+          doc,
+          "span",
+          { className: "box", "aria-hidden": "true" },
+          done ? [createSvgUse(doc, "check", 14)] : []
+        );
+        const labelEl = createNode(doc, "span", { className: "label", text: copy.tasks[taskKey] });
+        const itemClass = done ? "task completed" : "task";
+
+        let rowEl;
+        if (view.interactiveTasks) {
+          rowEl = createNode(
+            doc,
+            "button",
+            {
+              type: "button",
+              className: itemClass,
+              role: "checkbox",
+              "aria-checked": String(done),
+              "data-task": String(taskId),
+            },
+            [boxEl, labelEl]
+          );
+        } else {
+          rowEl = createNode(doc, "div", { className: itemClass }, [
+            boxEl,
+            labelEl,
+            createNode(doc, "span", {
+              className: "sr",
+              text: done ? copy.completedLabel : copy.openLabel,
+            }),
+          ]);
+        }
+        tasksEl.appendChild(createNode(doc, "li", {}, [rowEl]));
+      }
+    }
+
+    const explainText = pickExplain(phaseCopy, view.explainVariant);
+    const ctaText = pickCta(phaseCopy, view.ctaVariant);
+    const noteText = pickNote(phaseCopy, view.noteVariant);
+
+    numEl.textContent = view.stepLabel;
+    stepEl.textContent = phaseCopy.title;
+    explainEl.textContent = explainText;
+    nextLabelEl.textContent = ctaText;
+    if (nextIconUse) nextIconUse.setAttribute("href", `#${view.ctaIcon}`);
+    noteEl.textContent = noteText;
+    backDesignBtn.hidden = !view.canReturnToDesign;
+
+    if (shouldAnnounce) {
+      const visibleText = `${view.visibleIds.length}${copy.visibleSuffix}`;
+      const parts = [`${view.stepLabel} ${phaseCopy.title}`, explainText];
+      if (state.verdict === "request_changes") {
+        parts.push(noteText);
+      }
+      parts.push(counterText, visibleText);
+      announce(formatAnnouncement(parts));
+    }
+  };
+
+  renderDemo({ shouldAnnounce: false });
+
+  nextBtn.addEventListener("click", () => {
+    state = reduceDemo(state, { type: "advance" });
+    renderDemo({ shouldAnnounce: true });
+    nextBtn.focus({ preventScroll: true });
+    preview.scrollIntoView?.({ block: "nearest" });
+  });
+
+  backDesignBtn.addEventListener("click", () => {
+    state = reduceDemo(state, { type: "returnToDesign" });
+    renderDemo({ shouldAnnounce: true });
+    afterBtn.focus({ preventScroll: true });
+  });
+
+  restartBtn.addEventListener("click", () => {
+    state = reduceDemo(state, { type: "reset" });
+    renderDemo({ shouldAnnounce: true });
+  });
+
+  beforeBtn.addEventListener("click", () => {
+    state = reduceDemo(state, { type: "setView", view: "before" });
+    renderDemo({ shouldAnnounce: true });
+  });
+
+  afterBtn.addEventListener("click", () => {
+    state = reduceDemo(state, { type: "setView", view: "preview" });
+    renderDemo({ shouldAnnounce: true });
+  });
+
+  filterBtn.addEventListener("click", () => {
+    state = reduceDemo(state, { type: "toggleFilter" });
+    renderDemo({ shouldAnnounce: true });
+  });
+
+  tasksEl.addEventListener("click", (event) => {
+    const btn = event.target?.closest?.("button[data-task]");
+    if (!btn) return;
+    const rawId = btn.dataset?.task ?? btn.getAttribute("data-task");
+    const taskId = Number(rawId);
+    if (!Number.isInteger(taskId)) return;
+
+    const visibleBefore = visibleTaskIds(state);
+    const pos = visibleBefore.indexOf(taskId);
+
+    state = reduceDemo(state, { type: "toggleTask", taskId });
+    renderDemo({ shouldAnnounce: true });
+
+    const buttons = [...tasksEl.querySelectorAll("button[data-task]")];
+    const sameBtn = buttons.find(
+      (node) => Number(node.dataset?.task ?? node.getAttribute("data-task")) === taskId
+    );
+    const focusTarget = sameBtn || buttons[pos] || buttons[buttons.length - 1] || filterBtn;
+    focusTarget?.focus({ preventScroll: true });
+  });
+
+  const langLink = doc.getElementById("lang");
+  if (langLink) {
+    const baseHref = langLink.getAttribute("href") || "/";
+    win.addEventListener?.("pageshow", () => {
+      langLink.setAttribute("href", baseHref);
+    });
+    langLink.addEventListener("click", (event) => {
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        (typeof event.button === "number" && event.button !== 0)
+      ) {
+        langLink.setAttribute("href", baseHref);
+        return;
+      }
+      const serialized = serializeState(state);
+      const saved = writeStorage(win, "sessionStorage", DEMO_HANDOFF_KEY, serialized);
+      langLink.setAttribute("href", saved ? baseHref : appendDemoParam(baseHref, serialized));
+    });
   }
 }
 
@@ -47,7 +468,7 @@ export function initApp(doc = document, win = window) {
     syncTheme(false);
     themeBtn.addEventListener("click", () => {
       const isDark = root.classList.toggle("dark");
-      writeStorage(win.localStorage, THEME_KEY, isDark ? "dark" : "light");
+      writeStorage(win, "localStorage", THEME_KEY, isDark ? "dark" : "light");
       syncTheme(true);
     });
   }
@@ -122,7 +543,7 @@ export function initApp(doc = document, win = window) {
     }
     resetCopyButton(initCopyBtn);
     if (persist && btn.dataset.runtime) {
-      writeStorage(win.sessionStorage, RUNTIME_KEY, btn.dataset.runtime);
+      writeStorage(win, "sessionStorage", RUNTIME_KEY, btn.dataset.runtime);
     }
     if (shouldAnnounce && btn.dataset.command) {
       announce(`${btn.dataset.label || ""}: ${btn.dataset.command}`);
@@ -130,7 +551,7 @@ export function initApp(doc = document, win = window) {
   };
 
   if (runtimeButtons.length > 0) {
-    const savedRuntime = readStorage(win.sessionStorage, RUNTIME_KEY);
+    const savedRuntime = readStorage(win, "sessionStorage", RUNTIME_KEY);
     if (savedRuntime) {
       const savedBtn = runtimeButtons.find((btn) => btn.dataset.runtime === savedRuntime);
       if (savedBtn) {
@@ -202,6 +623,8 @@ export function initApp(doc = document, win = window) {
       timers.set(btn, timerId);
     });
   }
+
+  mountDemo(doc, win, announce);
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {

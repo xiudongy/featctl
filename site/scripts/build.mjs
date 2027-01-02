@@ -70,14 +70,22 @@ export function buildSite({
 
   const copies = { en: enCopy, zh: zhCopy };
   const cssSource = fs.readFileSync(path.join(SITE_DIR, "src", "site.css"), "utf8");
-  const jsSource = fs.readFileSync(path.join(SITE_DIR, "src", "app.js"), "utf8");
+  const demoSource = fs.readFileSync(path.join(SITE_DIR, "src", "demo.js"), "utf8");
+  const appSource = fs.readFileSync(path.join(SITE_DIR, "src", "app.js"), "utf8");
 
   const assetVersion = createHash("sha256")
     .update(cssSource)
     .update("\n")
-    .update(jsSource)
+    .update(demoSource)
+    .update("\n")
+    .update(appSource)
     .digest("hex")
     .slice(0, 8);
+
+  const builtAppSource = appSource.replace(
+    /(from\s+["'])\.\/demo\.js(["'])/g,
+    `$1./demo.js?v=${assetVersion}$2`
+  );
 
   const resolvedOut = path.resolve(outDir);
   if (resolvedOut === path.parse(resolvedOut).root) {
@@ -86,10 +94,13 @@ export function buildSite({
   fs.rmSync(resolvedOut, { recursive: true, force: true });
   fs.mkdirSync(path.join(resolvedOut, "en"), { recursive: true });
   fs.writeFileSync(path.join(resolvedOut, "site.css"), cssSource, "utf8");
-  fs.writeFileSync(path.join(resolvedOut, "app.js"), jsSource, "utf8");
+  fs.writeFileSync(path.join(resolvedOut, "demo.js"), demoSource, "utf8");
+  fs.writeFileSync(path.join(resolvedOut, "app.js"), builtAppSource, "utf8");
 
   const cssBytes = gzipSize(cssSource);
-  const jsBytes = gzipSize(jsSource);
+  const demoBytes = gzipSize(demoSource);
+  const appBytes = gzipSize(builtAppSource);
+  const jsBytes = appBytes + demoBytes;
   const budgets = {};
 
   for (const lang of LANGS) {
@@ -105,6 +116,8 @@ export function buildSite({
       route: lang.code === "zh" ? "/" : `/${lang.code}/`,
       htmlBytes,
       cssBytes,
+      appBytes,
+      demoBytes,
       jsBytes,
       totalBytes,
       budgetBytes: BUDGET_GZIP_BYTES,
@@ -124,7 +137,7 @@ if (isMainModule()) {
   for (const lang of LANGS) {
     const b = result.budgets[lang.code];
     console.log(
-      `  [${lang.code}] ${b.route} gzip-9: HTML ${b.htmlBytes} B + CSS ${b.cssBytes} B + JS ${b.jsBytes} B = ${b.totalBytes} B / ${b.budgetBytes} B`
+      `  [${lang.code}] ${b.route} gzip-9: HTML ${b.htmlBytes} B + CSS ${b.cssBytes} B + JS ${b.jsBytes} B (app ${b.appBytes} B + demo ${b.demoBytes} B) = ${b.totalBytes} B / ${b.budgetBytes} B`
     );
   }
 }
